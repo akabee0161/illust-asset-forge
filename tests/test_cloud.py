@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from artgen import cloud
+from artgen.config import ConfigError
 from artgen.local import local_dirs
 from artgen.rounds import new_round
 from cloud_helpers import make_candidates, make_forge, paint_left_half_red
@@ -164,16 +165,16 @@ def test_generate_refuses_root_other_than_the_folder_sent_to_modal(cli_env, monk
 
 
 def test_install_does_not_bring_back_a_fullbody_installed_before(cli_env):
-    # Modal で全身 A を取り込み、その後 Colab の道で source の全身を B にした。顔だけ選び直しても B のまま
+    # Modal で全身 A を取り込み、その後 手で source の全身を B にした。顔だけ選び直しても B のまま
     forge_ = make_forge(cli_env)
     forge_.selected.adopt(forge_.generate("c1", "face", seeds=[5])[0])
     forge_.selected.adopt(forge_.generate("c1", "fullbody", seeds=[10])[0])
     assert cloud.main(["install", "c1"]) == 0
-    colab_fullbody = _write_source_fullbody(cli_env)
-    b = colab_fullbody.read_bytes()
+    hand_fullbody = _write_source_fullbody(cli_env)
+    b = hand_fullbody.read_bytes()
     forge_.selected.adopt(forge_.generate("c1", "face", seeds=[6])[0])
     assert cloud.main(["install", "c1"]) == 0
-    assert colab_fullbody.read_bytes() == b
+    assert hand_fullbody.read_bytes() == b
 
 
 def test_install_fullbody_only_keeps_the_existing_face(cli_env, capsys):
@@ -522,3 +523,77 @@ def test_generate_explains_retry_even_for_non_runtime_modal_errors(cli_env, monk
     assert cloud.main(["generate", "--jobs", str(jobs)]) == 1
     out = capsys.readouterr().out
     assert "回りの記録" in out and "page" in out and "接続が切れた" in out
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_adopt_takes_only_expressions_in_current_config(forge, tmp_path, removed):
+    # 設定から表情を消したあとに、残った古い候補を採用しても、後の取り込みで拒否される絵を作らない
+    forge.selected.adopt(forge.generate("c1", "face", seeds=[2])[0])
+    candidate = forge.inpaint("c1", "hurt", seeds=[3])[0]
+    if removed:
+        config = forge.root / "characters" / "c1" / "character.yaml"
+        config.write_text(config.read_text(encoding="utf-8").replace(", hurt: [pain]", ""), encoding="utf-8")
+        with pytest.raises(ConfigError, match="hurt"):
+            cloud._check_expression_is_configured(forge.root, candidate)
+    else:
+        cloud._check_expression_is_configured(forge.root, candidate)
+
+
+def test_install_ignores_leftover_selection_json(cli_env, round_json):
+    assert cloud.main(["adopt", str(round_json), "2"]) == 0
+    (cli_env / "local/selected/c1/selection.json").write_text("{}", encoding="utf-8")
+    assert cloud.main(["install", "c1"]) == 0
+    assert not (cli_env / "characters/c1/source/selection.json").exists()
+
+
+
+def test_generate_expression_without_face_stops_before_modal(cli_env, monkeypatch, capsys):
+    calls = fake_modal(monkeypatch, [])
+    jobs = cli_env / "jobs.json"
+    jobs.write_text(json.dumps([{"char": "c1", "template": "face", "expression": "hurt", "n": 1}]), encoding="utf-8")
+    assert cloud.main(["generate", "--jobs", str(jobs)]) == 1
+    assert "source/face.png" in capsys.readouterr().out
+    assert calls == []
+
+
+# --- 表情の候補の採用 -------------------------------------------------
+
+
+@pytest.fixture
+def expression_round(cli_env):
+    """取り込み済みの顔だけがあり、local/selected が無い状態で作った表情の回り。"""
+    forge_ = make_forge(cli_env)
+    face = forge_.generate("c1", "face", seeds=[1])[0]
+    source = cli_env / "characters/c1/source/face.png"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(face.read_bytes())
+    made = forge_.inpaint("c1", "hurt", source=source, seeds=[5])
+    return new_round(cli_env / "local" / "rounds", "20261230_120000", made)
+
+
+def test_adopt_expression_then_install_and_export(cli_env, expression_round):
+    from artgen import export
+
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 0
+    assert cloud.main(["install", "c1"]) == 0
+    names = sorted(p.name for p in (cli_env / "characters/c1/source").iterdir())
+    assert names == ["face.png", "face_hurt.png"]
+    assert export.main(["c1", "--root", str(cli_env)]) == 0
+    assert (cli_env / "characters/c1/face_hurt.png").is_file()
+
+
+def test_adopt_expression_stops_when_source_face_was_replaced(cli_env, expression_round, capsys):
+    other = make_forge(cli_env).generate("c1", "face", seeds=[2])[0]
+    (cli_env / "characters/c1/source/face.png").write_bytes(other.read_bytes())
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 1
+    assert "今の顔から作っていない" in capsys.readouterr().out
+    assert not (cli_env / "local/selected/c1/face_hurt.png").exists()
+
+
+def test_adopt_expression_stops_when_new_face_is_not_installed(cli_env, expression_round, capsys):
+    forge_ = make_forge(cli_env)
+    forge_.selected.selected_dir = local_dirs(cli_env).selected
+    forge_.selected.adopt(forge_.generate("c1", "face", seeds=[2])[0])
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 1
+    assert "cloud install c1" in capsys.readouterr().out
+    assert not (cli_env / "local/selected/c1/face_hurt.png").exists()

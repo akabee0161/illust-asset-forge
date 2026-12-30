@@ -34,7 +34,6 @@ class Template:
     use_items: bool
     inpaint_strength: float | None
     inpaint_feather: int | None
-    inpaint_box: tuple[int, int, int, int] | None
 
 
 @dataclass(frozen=True)
@@ -243,7 +242,7 @@ def load_template(root: Path, name: str) -> Template:
     if not isinstance(use_items, bool):
         raise r.fail("use_items", "true か false でない")
 
-    strength = feather = inpaint_box = None
+    strength = feather = None
     inpaint = r._get("inpaint", None)
     if inpaint is not None:
         if not isinstance(inpaint, dict):
@@ -258,8 +257,8 @@ def load_template(root: Path, name: str) -> Template:
         feather = r.as_int("inpaint.feather", inpaint["feather"], positive=False)
         if feather < 0:
             raise r.fail("inpaint.feather", "0 以上の整数でない")
-        if inpaint.get("box") is not None:
-            inpaint_box = r.box("inpaint.box", inpaint["box"])
+        if "box" in inpaint:
+            raise r.fail("inpaint.box", "廃止した（範囲は character.yaml の inpaint_box に書く）")
 
     guidance = r.number("guidance", r._get("guidance", 5))
     return Template(
@@ -274,7 +273,6 @@ def load_template(root: Path, name: str) -> Template:
         use_items=use_items,
         inpaint_strength=strength,
         inpaint_feather=feather,
-        inpaint_box=inpaint_box,
     )
 
 

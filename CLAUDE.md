@@ -15,6 +15,11 @@
 - 画風はデフォルト（`defaults.yaml` の `style`）を全キャラクターで使う。新しいキャラクターの `character.yaml` には `style` を書かない
 - 書き出しは `python -m artgen.export <id>`
 
+## 表情の差分
+
+- `character.yaml` の `inpaint_box` は、Claude が `source/face.png` を見て座標を決めて書き、`python -m artgen.inpaint_review <id>` のページを Artifact で依頼者に見せる。OK を受けるまで、その範囲で Modal を動かさない
+- ジョブに `expression` を足して作る（手順は `docs/guide.md` の「表情の差分を作る」）
+
 ## 切り出しと背景消し
 
 - 切り出しの範囲（`character.yaml` の `cutouts` の `box`）は、依頼者が用途と切り出す所を指示し、Claude が元の絵を見て座標に直して書く。Claude の判断だけで決めた値にせず、`python -m artgen.cutout_review <id> ...` の承認用ページを Artifact で依頼者に見せて承認を受ける。承認を受けるまで、決まった範囲として扱わない
@@ -27,7 +32,7 @@
 ## 守ること
 
 - リポジトリにゲーム側の事情（ファイル名・画面の大きさの定数・JSON の形）や、ゲームのリポジトリの名前を書かない。キャラクターの ID はただの名前
-- modal は `modal_app.py` の中でだけ import する（`cloud.py` は使う関数の中で `modal_app` を import する）。diffusers・torch は `forge.load_pipeline()`・`forge.attach()` の中でだけ import する。`ipywidgets`・`IPython` も関数の中でだけ import する。ほかのモジュールとテストはそれらが無くても動くままにする
+- modal は `modal_app.py` の中でだけ import する（`cloud.py` は使う関数の中で `modal_app` を import する）。diffusers・torch は `forge.load_pipeline()`・`forge.attach()` の中でだけ import する。ほかのモジュールとテストはそれらが無くても動くままにする
 - 設定の誤りは `ConfigError` で、`<相対パス>: <キーの位置>: <何がおかしいか>` の形で止める
 - コミットは Conventional Commits + 日本語の要約
 

@@ -208,22 +208,6 @@ def test_quoted_weighted_tag_with_comma_is_accepted(tmp_path):
     assert load_character(tmp_path, "c1").appearance == ["(a, b:1.1)"]
 
 
-def test_template_reads_inpaint_box(tmp_path):
-    write(tmp_path, "templates/face.yaml",
-          "width: 1024\nheight: 1024\nprompt: [p]\nnegative: []\n"
-          "inpaint: {strength: 0.6, feather: 24, box: [300, 200, 700, 600]}\n")
-    assert load_template(tmp_path, "face").inpaint_box == (300, 200, 700, 600)
-
-
-@pytest.mark.parametrize("box", ["[1, 2, 3]", "[5, 5, 5, 9]", "[-1, 0, 10, 10]", "[0, 0, 1.5, 9]"])
-def test_template_rejects_bad_inpaint_box(tmp_path, box):
-    write(tmp_path, "templates/face.yaml",
-          f"width: 1024\nheight: 1024\nprompt: [p]\nnegative: []\n"
-          f"inpaint: {{strength: 0.6, feather: 24, box: {box}}}\n")
-    with pytest.raises(ConfigError, match=r"templates/face.yaml: inpaint.box: "):
-        load_template(tmp_path, "face")
-
-
 # --- その場の画風（inline_style） ---------------------------------------
 
 
@@ -372,3 +356,11 @@ def test_preview_background_is_optional(repo):
 
 def test_preview_background_is_none_without_defaults_file(tmp_path):
     assert load_preview_background(tmp_path) is None
+
+
+def test_template_rejects_removed_inpaint_box(tmp_path):
+    write(tmp_path, "templates/face.yaml",
+          "width: 1024\nheight: 1024\nprompt: [a]\nnegative: []\n"
+          "inpaint: {strength: 0.6, feather: 24, box: [1, 2, 30, 40]}\n")
+    with pytest.raises(ConfigError, match=r"inpaint\.box.*廃止.*inpaint_box"):
+        load_template(tmp_path, "face")

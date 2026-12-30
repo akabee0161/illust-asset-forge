@@ -1,6 +1,6 @@
-"""Colab 側の入口。パイプラインを外から受け取る作りで、GPU なしでもテストできる。
+"""生成（Modal の上で動く）。パイプラインを外から受け取る作りで、GPU なしでもテストできる。
 
-torch・diffusers・IPython は `load_pipeline()`・`attach()`・`show()` の中でだけ import する。
+torch・diffusers は `load_pipeline()`・`attach()` の中でだけ import する。
 """
 
 from __future__ import annotations
@@ -18,16 +18,14 @@ from artgen.config import (
     ConfigError, Style, inline_style, load_character, load_style, load_template,
 )
 from artgen.mask import check_box, check_feather, feather_composite, make_mask
-from artgen.pnginfo import MissingParamsError, read_params, save_png
+from artgen.pnginfo import MissingParamsError, save_png
 from artgen.prompt import Overrides, build_prompt
-from artgen.export import _accepted_names
 from artgen.selection import (
-    SelectionStore, _check_char_id, file_sha256, find_candidate, run_dir, run_kind, selected_name,
+    SelectionStore, file_sha256, run_dir, run_kind,
 )
 
 MODEL_NAME = "cagliostrolab/animagine-xl-4.0"
 SAMPLER_NAME = "Euler a"
-DEFAULT_BASE_DIR = "/content/drive/MyDrive/illust-asset-forge"
 MAX_SEED = 2**32 - 1
 
 
@@ -42,7 +40,6 @@ class Forge:
         *,
         cleanup: Callable[[], None] = lambda: None,
         selected_dir: Path | None = None,
-        packs_dir: Path | None = None,
     ):
         self.pipe = pipe
         self.root = Path(root)
@@ -52,7 +49,6 @@ class Forge:
         self.cleanup = cleanup
         self.selected = SelectionStore(
             Path(selected_dir) if selected_dir is not None else self.out_dir.parent / "selected",
-            Path(packs_dir) if packs_dir is not None else self.out_dir.parent / "packs",
         )
 
     # --- 共通 ---------------------------------------------------------
@@ -122,29 +118,16 @@ class Forge:
             **self.env,
         }
 
-    def _run(self, jobs, out_dir: Path, build, on_image) -> list[Path]:
-        """ジョブ（シード、または (キャラクター, シード) など）ごとに生成して保存する。
-        1 枚保存するたびに on_image を呼ぶ。
-
-        ■ で止められたら、保存済みの分を返す（Drive にも残っている）。
-        on_image が KeyboardInterrupt を投げた場合も、その 1 枚は保存済みとして含める。
-        """
+    def _run(self, jobs, build) -> list[Path]:
+        """ジョブ（シード、または (キャラクター, シード) など）ごとに生成して保存する。"""
         paths: list[Path] = []
-        try:
-            for job in jobs:
-                image, params, path = build(job)
-                save_png(image, path, params)
-                paths.append(path)
-                self._finish_one()
-                if on_image is not None:
-                    on_image(path)
-        except KeyboardInterrupt:
-            print(f"中断: {len(paths)} 枚が {out_dir} の下に保存済み")
+        for job in jobs:
+            image, params, path = build(job)
+            save_png(image, path, params)
+            paths.append(path)
+            gc.collect()
+            self.cleanup()
         return paths
-
-    def _finish_one(self) -> None:
-        gc.collect()
-        self.cleanup()
 
     # --- 生成 ---------------------------------------------------------
 
@@ -193,8 +176,7 @@ class Forge:
         return style if isinstance(style, Style) else load_style(self.root, style)
 
     def _text2img_batch(
-        self, entries, template, seed_list, overrides, guidance, steps, file_name, on_image,
-        *, compare: bool = False,
+        self, entries, template, seed_list, overrides, guidance, steps,
     ) -> list[Path]:
         """entries（(キャラクター, 画風) の一覧。画風は名前か、その場の定義の Style）を順に、それぞれ seed_list の全シードで生成する。
 
@@ -205,7 +187,7 @@ class Forge:
         steps_used = tpl.steps if steps is None else steps
         self._check_sampling(guidance_used, steps_used)
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        kind = run_kind(template, compare=compare)
+        kind = run_kind(template)
         plans = {}
         names = []
         for char_id, style_ref in entries:
@@ -238,10 +220,10 @@ class Forge:
                 expression=character.default_expression, overrides=recorded, seed=seed,
                 guidance=guidance_used, steps=steps_used, run_id=run_id,
             )
-            return image, params, entry_dir / file_name(*entry, seed)
+            return image, params, entry_dir / f"{entry[0]}_{template}_{seed}.png"
 
         jobs = [(entry, seed) for entry in names for seed in seed_list]
-        return self._run(jobs, self.out_dir, build, on_image)
+        return self._run(jobs, build)
 
     def generate(
         self,
@@ -256,7 +238,6 @@ class Forge:
         guidance: float | None = None,
         steps: int | None = None,
         style: str | dict | None = None,
-        on_image: Callable[[Path], None] | None = None,
     ) -> list[Path]:
         """style は styles/ の画風名か、その場の定義 {"name", "prompt", "negative"}。"""
         if isinstance(char_ids, str):
@@ -270,86 +251,19 @@ class Forge:
             (c, self.resolve_style(c, style, template != "face")[0]) for c in char_ids
         ]
         seed_list = self._seeds(n, seeds)
-        return self._text2img_batch(
-            entries, template, seed_list, overrides, guidance, steps,
-            lambda c, _style, seed: f"{c}_{template}_{seed}.png", on_image,
-        )
-
-    def compare_styles(
-        self,
-        char_id: str,
-        template: str = "face",
-        styles: list[str | dict] | None = None,
-        seeds: list[int] | None = None,
-        n: int = 2,
-        on_image: Callable[[Path], None] | None = None,
-    ) -> list[Path]:
-        """同じシードで画風だけを変えて並べる。styles が None なら styles/ の全部（名前順）。
-        styles の要素は styles/ の画風名か、その場の定義の辞書（混ぜてよい）。"""
-        if styles is None:
-            styles = sorted(p.stem for p in (self.root / "styles").glob("*.yaml"))
-        styles = list(styles)
-        if not styles:
-            raise ConfigError("styles: 画風が 1 つも無い")
-        styles = [inline_style(x) if isinstance(x, dict) else x for x in styles]
-        _check_unique([x.name if isinstance(x, Style) else x for x in styles], "styles")
-        seed_list = self._seeds(n, seeds)
-        return self._text2img_batch(
-            [(char_id, s) for s in styles], template, seed_list,
-            Overrides.from_args("", "", "", ""), None, None,
-            lambda c, s, seed: f"{c}_{template}_{s}_{seed}.png", on_image,
-            compare=True,
-        )
+        return self._text2img_batch(entries, template, seed_list, overrides, guidance, steps)
 
     # --- 表情（inpaint） -----------------------------------------------
 
-    def resolve_box(self, char_id: str) -> tuple[tuple[int, int, int, int], str]:
-        """inpaint の範囲と出どころ（"selection.json" | "character.yaml" | "型の既定"）を返す。"""
-        box = self.selected.read_box(char_id)
-        if box is not None:
-            return box, "selection.json"
-        character = load_character(self.root, char_id)
-        if character.inpaint_box is not None:
-            return character.inpaint_box, "character.yaml"
-        tpl = load_template(self.root, "face")
-        if tpl.inpaint_box is not None:
-            return tpl.inpaint_box, "型の既定"
-        raise ConfigError(
-            f"{char_id}: inpaint_box: 範囲がどこにも無い。範囲のセルで決めて selection.json に保存するか、"
-            f"characters/{char_id}/character.yaml の inpaint_box か templates/face.yaml の inpaint.box に書く"
-        )
-
-    def adopt(
-        self, candidate: str | int | Path, flip: bool = False, run_id: str | None = None,
-    ) -> Path:
-        """候補を採用する。Path で存在すればそれを、そうでなければ、ファイル名は全部の run から（新しい順）、シードは最新の run（run_id 指定可）から探す。"""
-        if isinstance(candidate, Path):
-            if not candidate.is_file():
-                raise ConfigError(f"ファイルが無い: {candidate}")
-            path = candidate
-        else:
-            path = find_candidate(self.out_dir, candidate, run_id)
-        self._check_expression_is_configured(path)
-        return self.selected.adopt(path, flip=flip)
-
-    def _check_expression_is_configured(self, path: Path) -> None:
-        """表情の候補は、今の設定に載っている表情だけ採用できる。載っていない絵を採用すると、あとの取り込みで拒否される。"""
-        try:
-            params = read_params(path)
-        except (MissingParamsError, OSError):
-            return  # 条件が読めない候補は、採用の側（selected.adopt）が理由を言って止める
-        name = selected_name(params)
-        if name in ("face.png", "fullbody.png"):
-            return
-        char_id = _check_char_id(params.get("character"), path.name)
-        if name not in _accepted_names(list(load_character(self.root, char_id).expressions)):
+    def resolve_box(self, char_id: str) -> tuple[int, int, int, int]:
+        """描き直す範囲（character.yaml の inpaint_box）。"""
+        box = load_character(self.root, char_id).inpaint_box
+        if box is None:
             raise ConfigError(
-                f"{path.name}: 表情 {params.get('expression')!r} は今の設定"
-                f"（characters/{char_id}/character.yaml の expressions）に無い。設定に足してから採用する"
+                f"characters/{char_id}/character.yaml: inpaint_box: 範囲が無い。顔の元絵を見て書き、"
+                "python -m artgen.inpaint_review で確かめる"
             )
-
-    def pack(self, char_ids: list[str] | None = None) -> Path:
-        return self.selected.pack(char_ids)
+        return box
 
     def inpaint(
         self,
@@ -366,7 +280,6 @@ class Forge:
         guidance: float | None = None,
         steps: int | None = None,
         style: str | dict | None = None,
-        on_image: Callable[[Path], None] | None = None,
     ) -> list[Path]:
         character = load_character(self.root, char_id)
         style_ref, _ = self.resolve_style(char_id, style, inherit=True)
@@ -378,14 +291,14 @@ class Forge:
         result_dir = run_dir(self.out_dir, char_id, run_kind("face", expression), run_id)
 
         # GPU を回す前に、入力の誤りをすべて止める
-        box, box_from = self.resolve_box(char_id)
+        box = self.resolve_box(char_id)
         if tpl.inpaint_strength is None or tpl.inpaint_feather is None:
             raise ConfigError("templates/face.yaml: inpaint: strength と feather が無い")
         if source is None:
             source = self.selected.face_path(char_id)
             if not source.is_file():
                 raise ConfigError(
-                    f"source: {char_id} の顔を採用していない。顔のセルで採用するか、source= にパスを渡す"
+                    f"source: {char_id} の顔を採用していない。顔を採用してから作るか、source= にパスを渡す"
                 )
         source = Path(source)
         if not source.is_file():
@@ -398,17 +311,12 @@ class Forge:
                 f"source: 画像の大きさが型 face と違う: {original.size[0]}x{original.size[1]}"
                 f"（必要: {tpl.width}x{tpl.height}）"
             )
-        box_file = {
-            "selection.json": f"selected/{char_id}/selection.json",
-            "character.yaml": f"characters/{char_id}/character.yaml",
-            "型の既定": "templates/face.yaml",
-        }[box_from]
         try:
             check_box(box, original.size)
             check_feather(box, tpl.inpaint_feather)
         except ConfigError as e:
-            raise ConfigError(f"{box_file}: {e}") from e
-        print(f"{char_id}: inpaint の範囲 {tuple(box)}（{box_from}）")
+            raise ConfigError(f"characters/{char_id}/character.yaml: {e}") from e
+        print(f"{char_id}: inpaint の範囲 {tuple(box)}")
         mask = make_mask(original.size, box)
 
         recorded = self._recorded_style_overrides(
@@ -450,7 +358,7 @@ class Forge:
             )
             return result, params, result_dir / f"{char_id}_face_{expression}_{seed}.png"
 
-        return self._run(seed_list, self.out_dir, build, on_image)
+        return self._run(seed_list, build)
 
 
 def _check_unique(values: list[str], label: str) -> None:
@@ -472,12 +380,8 @@ def _git_commit(root: Path) -> str:
         return "unknown"
 
 
-def load_pipeline(low_memory: bool = False) -> Any:
-    """Colab でモデルを読み込む。GPU が要る（サーバーでは動かさない）。
-
-    low_memory=True にすると、メモリ節約の設定（attention slicing・VAE の分割）を入れる。
-    遅くなるので、メモリ不足で止まったときだけ使う。
-    """
+def load_pipeline() -> Any:
+    """モデルを読み込む。GPU が要る（サーバーでは動かさない）。"""
     import diffusers
     import torch
     from diffusers import EulerAncestralDiscreteScheduler, StableDiffusionXLPipeline
@@ -493,19 +397,13 @@ def load_pipeline(low_memory: bool = False) -> Any:
     )
     pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
     pipe = pipe.to("cuda")
-    if low_memory:
-        pipe.enable_attention_slicing()
-        # パイプラインの同名メソッドは廃止予定の警告が出るので vae 側を呼ぶ
-        pipe.vae.enable_slicing()
-        pipe.vae.enable_tiling()
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
     return pipe
 
 
-def attach(pipe: Any, root: str | Path = ".", base_dir: str | Path = DEFAULT_BASE_DIR) -> Forge:
-    """読み込み済みのパイプラインに Forge をつなぐ。版と commit は呼ぶたびに読み直す
-    （pull した後の commit を記録するため）。"""
+def attach(pipe: Any, root: str | Path, base_dir: str | Path) -> Forge:
+    """読み込み済みのパイプラインに Forge をつなぐ。候補は base_dir/runs/ に置く。"""
     import diffusers
     import torch
     import transformers
@@ -528,43 +426,3 @@ def attach(pipe: Any, root: str | Path = ".", base_dir: str | Path = DEFAULT_BAS
         env=env,
         cleanup=torch.cuda.empty_cache,
     )
-
-
-def show_one(path: Path, thumb: int = 512) -> None:
-    """1 枚を縮小して表示し、ファイル名とシードを出す。generate の on_image に渡す。"""
-    from IPython.display import display
-
-    path = Path(path)
-    with Image.open(path) as im:
-        im = im.convert("RGB")
-        im.thumbnail((thumb, thumb), Image.Resampling.LANCZOS)
-    display(im)
-    try:
-        seed = read_params(path).get("seed")
-    except (MissingParamsError, OSError):
-        seed = "不明"
-    print(f"{path.name}  seed={seed}")
-
-
-def show(paths: list[Path], cols: int = 4, thumb: int = 256) -> None:
-    """縮小した一覧を 1 枚にして表示し、各ファイル名とシードを出す。"""
-    from IPython.display import display
-
-    paths = [Path(p) for p in paths]
-    if not paths:
-        print("表示する画像が無い")
-        return
-    rows = -(-len(paths) // cols)
-    sheet = Image.new("RGB", (min(cols, len(paths)) * thumb, rows * thumb), (255, 255, 255))
-    for i, path in enumerate(paths):
-        with Image.open(path) as im:
-            im = im.convert("RGB")
-            im.thumbnail((thumb, thumb), Image.Resampling.LANCZOS)
-            sheet.paste(im, ((i % cols) * thumb, (i // cols) * thumb))
-    display(sheet)
-    for i, path in enumerate(paths, 1):
-        try:
-            seed = read_params(path).get("seed")
-        except (MissingParamsError, OSError):
-            seed = "不明"
-        print(f"{i}. {path.name}  seed={seed}")

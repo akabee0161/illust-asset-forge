@@ -1,7 +1,12 @@
 import re
+from pathlib import Path
 
+from PIL import Image
+
+from artgen import review_page
 from artgen.review_page import build_page
 from artgen.rounds import new_round, read_round
+from artgen.selection import file_sha256
 from cloud_helpers import make_candidates, make_forge
 from test_forge import forge, pipe, repo, write  # noqa: F401  (fixtures)
 
@@ -109,3 +114,63 @@ def test_page_cut_thumbnail_without_preview_background_uses_checker(repo, tmp_pa
     pixels = {cut.getpixel((x, y)) for x in range(0, cut.width, 4) for y in range(0, cut.height, 4)}
     assert any(abs(p[0] - 0xDF) < 12 and abs(p[2] - 0xE8) < 12 for p in pixels)
     assert any(min(p) > 247 for p in pixels)
+
+
+def make_expression_round(repo):
+    forge = make_forge(repo)
+    source = repo / "characters/c1/source/face.png"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(forge.generate("c1", "face", seeds=[1])[0].read_bytes())
+    made = forge.inpaint("c1", "hurt", source=source, seeds=[5, 6])
+    return read_round(new_round(repo / "local" / "rounds", "e1", made))
+
+
+def test_page_shows_expression_name_and_base_face(repo, tmp_path):
+    html = build_page(make_expression_round(repo), tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
+    assert "表情 hurt" in html
+    assert html.count("<figcaption>元の顔") == 1
+    assert html.count("番</b>") == 2  # 元の顔には番号を付けない
+    assert html.index("<figcaption>元の顔") < html.index("1 番</b>")
+
+
+def test_page_omits_base_face_that_does_not_match(repo, tmp_path):
+    round_ = make_expression_round(repo)
+    other = make_forge(repo).generate("c2", "face", seeds=[9])[0]
+    (repo / "characters/c1/source/face.png").write_bytes(other.read_bytes())
+    html = build_page(round_, tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
+    assert "元の顔" not in html and "表情 hurt" in html
+
+
+def test_page_offers_flip_only_when_there_is_a_face_to_flip(repo, tmp_path):
+    only = build_page(make_expression_round(repo), tmp_path / "e.html", root=repo).read_text(encoding="utf-8")
+    assert "左右反転" not in only and "番号で教えてください" in only
+    faces = build_page(make_round(repo), tmp_path / "f.html", root=repo).read_text(encoding="utf-8")
+    assert "左右反転して採用" in faces
+
+
+def test_page_base_face_is_the_image_that_was_checked(repo, tmp_path, monkeypatch):
+    round_ = make_expression_round(repo)
+    face = repo / "characters/c1/source/face.png"
+    checked = review_page._thumb_uri(face)
+    Image.new("RGB", (64, 64), (0, 0, 255)).save(tmp_path / "other.png")
+    other = (tmp_path / "other.png").read_bytes()
+    real_read = Path.read_bytes
+
+    def read_then_replace(path):
+        data = real_read(path)
+        if path == face:  # 読んだ直後に、別の install が顔を差し替える
+            path.write_bytes(other)
+        return data
+
+    real_sha = file_sha256
+
+    def hash_then_replace(path):
+        digest = real_sha(path)
+        if path == face:
+            path.write_bytes(other)
+        return digest
+
+    monkeypatch.setattr(Path, "read_bytes", read_then_replace)
+    monkeypatch.setattr(review_page, "file_sha256", hash_then_replace, raising=False)
+    html = build_page(round_, tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
+    assert f'<img alt="元の顔" src="{checked}">' in html

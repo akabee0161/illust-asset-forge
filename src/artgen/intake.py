@@ -1,28 +1,16 @@
-"""採用した絵の zip を `characters/<id>/source/` に取り込む。GPU は要らない。
-
-`install_selection` は zip・標準出力に依らない（Colab 側から直接呼べる）。
-"""
+"""採用した絵を `characters/<id>/source/` に取り込む（`cloud install` が使う）。GPU は要らない。"""
 
 from __future__ import annotations
 
-import argparse
 import json
 import shutil
-import tempfile
-import zipfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-
-from PIL import Image
+from pathlib import Path
 
 from artgen.config import ConfigError, load_character, parse_box
 from artgen.export import _accepted_names
-from artgen.pnginfo import MissingParamsError, read_params
+from artgen.pnginfo import read_params
 from artgen.selection import check_expression_source
-
-BOX_FILE = "selection.json"
-MAX_ENTRIES = 200
-MAX_TOTAL_BYTES = 200 * 1024 * 1024
 
 
 @dataclass
@@ -35,19 +23,6 @@ class CharacterReport:
 
 def _format_box(box) -> str:
     return "[" + ", ".join(str(v) for v in box) + "]"
-
-
-def _read_box(selection: Path, rel: str) -> list[int] | None:
-    try:
-        data = json.loads(selection.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
-        raise ConfigError(f"{rel}: 読めない: {e}") from e
-    if not isinstance(data, dict):
-        raise ConfigError(f"{rel}: JSON のオブジェクトでない")
-    box = data.get("inpaint_box")
-    if box is None:
-        return None
-    return list(parse_box(rel, "inpaint_box", box))
 
 
 def _visible_files(d: Path) -> list[Path]:
@@ -162,13 +137,9 @@ def install_selection(root: Path, selected_dir: Path) -> list[CharacterReport]:
         accepted = _accepted_names(list(character.expressions))
         pngs: list[Path] = []
         write_back: list[str] = []
-        selection_box: list[int] | None = None
         used_boxes: list[list[int]] = []  # 表情の PNG が実際に使った範囲
         for p in _visible_files(char_dir):
             where = f"{char_id}/{p.name}"
-            if p.name == BOX_FILE:
-                selection_box = _read_box(p, where)
-                continue
             if p.name not in accepted:
                 raise ConfigError(f"{where}: 受け付けない名前（受け付ける名前: {', '.join(accepted)}）")
             params = read_params(p)  # 無ければ MissingParamsError のまま上げる
@@ -189,9 +160,8 @@ def install_selection(root: Path, selected_dir: Path) -> list[CharacterReport]:
         if not pngs:
             raise ConfigError(f"{char_id}: 取り込む PNG が無い")
         # 表情を作ったときに使った範囲を優先する（後から範囲を動かしても、絵と合う方を戻す）
-        candidates = used_boxes or ([selection_box] if selection_box is not None else [])
         current = list(character.inpaint_box or ())
-        for box in candidates:
+        for box in used_boxes:
             if box != current:
                 write_back.append(f"inpaint_box: {_format_box(box)} を character.yaml へ")
 
@@ -210,64 +180,6 @@ def install_selection(root: Path, selected_dir: Path) -> list[CharacterReport]:
     return [report for _, _, report in plans]
 
 
-def extract_pack(zip_path: Path, dest: Path, *, root: Path) -> Path:
-    """zip を `dest` に安全に展開し、`selected/` と同じ形のフォルダ（`dest`）を返す。
-
-    すべてのエントリ（`<id>/<名前>` の 2 段・`..` や絶対パスが無い・既知の ID・受け付ける名前）を
-    確かめてから、1 つずつ書く。
-    """
-    zip_path, dest, root = Path(zip_path), Path(dest), Path(root)
-    expressions: dict[str, list[str]] = {}
-    with zipfile.ZipFile(zip_path) as z:
-        members: list[tuple[zipfile.ZipInfo, str, str]] = []
-        infos = z.infolist()
-        if len(infos) > MAX_ENTRIES:
-            raise ConfigError(f"{zip_path.name}: エントリが多すぎる（{len(infos)} 個、上限 {MAX_ENTRIES}）")
-        total = sum(i.file_size for i in infos)
-        if total > MAX_TOTAL_BYTES:
-            raise ConfigError(
-                f"{zip_path.name}: 展開後の大きさが大きすぎる（{total // (1024 * 1024)} MB、"
-                f"上限 {MAX_TOTAL_BYTES // (1024 * 1024)} MB）"
-            )
-        seen: set[tuple[str, str]] = set()
-        for info in infos:
-            raw = info.filename
-            where = f"{zip_path.name}: {raw}"
-            if "\\" in raw or raw.startswith("/") or (len(raw) > 1 and raw[1] == ":"):
-                raise ConfigError(f"{where}: 絶対パス・不正な区切りは受け付けない")
-            parts = PurePosixPath(raw).parts
-            if ".." in parts or "." in parts:
-                raise ConfigError(f"{where}: '..' を含むパスは受け付けない")
-            if info.is_dir():
-                if len(parts) != 1:
-                    raise ConfigError(f"{where}: <id>/<名前> の 2 段でない")
-                continue
-            if len(parts) != 2:
-                raise ConfigError(f"{where}: <id>/<名前> の 2 段でない")
-            char_id, name = parts
-            if name.startswith("."):
-                continue
-            if not (root / "characters" / char_id / "character.yaml").is_file():
-                raise ConfigError(f"{where}: 知らないキャラクター {char_id!r}（characters/{char_id}/character.yaml が無い）")
-            if char_id not in expressions:
-                expressions[char_id] = list(load_character(root, char_id).expressions)
-            accepted = _accepted_names(expressions[char_id])
-            if name != BOX_FILE and name not in accepted:
-                raise ConfigError(f"{where}: 受け付けない名前（受け付ける名前: {', '.join(accepted)}）")
-            if (char_id, name) in seen:
-                raise ConfigError(f"{where}: 同じ名前のエントリが複数ある")
-            seen.add((char_id, name))
-            members.append((info, char_id, name))
-
-        dest.mkdir(parents=True, exist_ok=True)
-        for info, char_id, name in members:
-            target = dest / char_id / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(info) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
-    return dest
-
-
 def print_reports(reports: list[CharacterReport]) -> None:
     """取り込んだ・消したファイルと、書き戻しの一覧、次の手順を出す。"""
     for r in reports:
@@ -279,26 +191,3 @@ def print_reports(reports: list[CharacterReport]) -> None:
     print("次: 上の一覧を character.yaml に書き戻す。そのあと、キャラクターごとに")
     for r in reports:
         print(f"  python -m artgen.export {r.char_id}")
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m artgen.intake", description="採用した絵の zip を取り込む")
-    parser.add_argument("zip", type=Path)
-    parser.add_argument("--root", type=Path, default=Path("."))
-    args = parser.parse_args(argv)
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            selected = extract_pack(args.zip, Path(tmp) / "selected", root=args.root)
-            reports = install_selection(args.root, selected)
-    except (
-        ConfigError, MissingParamsError, zipfile.BadZipFile, UnicodeDecodeError, RuntimeError, OSError,
-        Image.DecompressionBombError,
-    ) as e:
-        print(f"取り込めない: {e}")
-        return 1
-    print_reports(reports)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

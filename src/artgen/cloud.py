@@ -26,12 +26,14 @@ from artgen.config import ConfigError, load_character
 from artgen.export import ExportError, _accepted_names
 from artgen.intake import install_selection, print_reports
 from artgen.jobs import collect_faces, load_jobs
-from artgen.local import local_commit, local_dirs, save_outputs
+from artgen.local import check_face_installed, local_commit, local_dirs, read_installed, save_outputs
 from artgen.matte import MODEL_SHA256, ensure_candidate_mattes, save_mattes
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.review_page import build_page
 from artgen.rounds import new_round, read_round, unused_run_id
-from artgen.selection import SelectionStore, _check_name_part, file_sha256
+from artgen.selection import (
+    SelectionStore, _check_char_id, _check_name_part, file_sha256, selected_name,
+)
 
 _STOPS = (ConfigError, ExportError, MissingParamsError, OSError, RuntimeError)
 
@@ -66,7 +68,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     dirs = local_dirs(root)
     jobs = load_jobs(args.jobs, root)  # Modal を起動する前に、ジョブの誤りを止める
-    faces = collect_faces(dirs.selected, jobs)
+    faces = collect_faces(root, dirs, jobs)
     from artgen import modal_app  # Modal はここでだけ import する
 
     if root != Path(modal_app.FORGE_DIR).resolve():
@@ -140,6 +142,25 @@ def cmd_matte(args: argparse.Namespace) -> None:
         print(f"マスクを作った: {char}（{len(mine)} 枚）")
 
 
+def _check_expression_is_configured(root: Path, path: Path) -> str | None:
+    """表情の候補は、今の設定に載っている表情だけ採用できる（載っていない絵は、あとの取り込みで拒否される）。
+    表情の候補ならキャラクターの ID を返す。"""
+    try:
+        params = read_params(path)
+    except (MissingParamsError, OSError):
+        return None  # 条件が読めない候補は、採用の側（SelectionStore.adopt）が理由を言って止める
+    name = selected_name(params)
+    if name in ("face.png", "fullbody.png"):
+        return None
+    char_id = _check_char_id(params.get("character"), path.name)
+    if name not in _accepted_names(list(load_character(root, char_id).expressions)):
+        raise ConfigError(
+            f"{path.name}: 表情 {params.get('expression')!r} は今の設定"
+            f"（characters/{char_id}/character.yaml の expressions）に無い。設定に足してから採用する"
+        )
+    return char_id
+
+
 def cmd_adopt(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     dirs = local_dirs(root)
@@ -149,25 +170,14 @@ def cmd_adopt(args: argparse.Namespace) -> None:
         numbers = [c.number for c in round_.candidates]
         raise ConfigError(f"番号 {args.number} の候補が無い（{min(numbers)}〜{max(numbers)}）")
     candidate = found[0]
-    dest = SelectionStore(dirs.selected, dirs.packs).adopt(candidate.path, flip=args.flip)
+    char = _check_expression_is_configured(root, candidate.path)
+    face = check_face_installed(root, dirs, char) if char else None
+    dest = SelectionStore(dirs.selected).adopt(candidate.path, flip=args.flip, face=face)
     print(f"採用した: {dest}")
 
 
 def _installed_record(dirs, char: str) -> Path:
     return dirs.installed / f"{char}.json"
-
-
-def _read_installed(path: Path) -> dict[str, str]:
-    """前回の取り込みで `local/selected/<id>/` から入れた絵の名前と SHA-256。無ければ空。"""
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        raise ConfigError(f"{path.name}: 取り込みの記録として読めない: {e}") from e
-    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
-        raise ConfigError(f"{path.name}: 取り込みの記録として読めない（名前と SHA-256 の組でない）")
-    return data
 
 
 def cmd_install(args: argparse.Namespace) -> None:
@@ -181,14 +191,15 @@ def cmd_install(args: argparse.Namespace) -> None:
             src = dirs.selected / char
             if not src.is_dir():
                 raise ConfigError(f"{char}: 採用した絵が無い（{src}）")
-            previous = _read_installed(_installed_record(dirs, char))
+            previous = read_installed(_installed_record(dirs, char))
             # 退避したフォルダ（replaced/）や一時ファイルは持ち込まない。前回の取り込みの後に採用し直した絵だけを入れる
-            # （前回入れたままの絵を入れると、その後に Colab の道などで直した source/ を古い採用に戻してしまう）
+            # （前回入れたままの絵を入れると、その後に手で直した source/ を古い採用に戻してしまう）
             # 先に写しを取り、写しの SHA-256 で判定・記録する（写す前後に別の adopt が置き換えても、記録と取り込んだ絵が食い違わない）
             (staged / char).mkdir(parents=True)
             fresh: dict[str, str] = {}
             for f in sorted(src.iterdir()):
-                if not f.is_file() or f.name.startswith("."):
+                # PNG だけを入れる（廃止した selection.json などが残っていても取り込みを止めない）
+                if not f.is_file() or f.name.startswith(".") or f.suffix != ".png":
                     continue
                 copy = staged / char / f.name
                 shutil.copy2(f, copy)

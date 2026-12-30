@@ -28,20 +28,18 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
 |---|---|
 | `defaults.yaml` | 全キャラクター共通の設定。`style` がデフォルトの画風（今は `thick-line-flat`） |
 | `styles/<name>.yaml` | 画風（プロンプトとネガティブ）。複数ある |
-| `templates/face.yaml`・`fullbody.yaml` | 絵の種類（大きさ・構図のタグ・書き出しの大きさ・inpaint の既定の範囲） |
+| `templates/face.yaml`・`fullbody.yaml` | 絵の種類（大きさ・構図のタグ・書き出しの大きさ・表情を描き直すときの強さとぼかし幅） |
 | `characters/<id>/character.yaml` | キャラクターの設定（外見・表情の一覧・描き直す範囲 `inpaint_box`）。画風 `style` は、デフォルトと違う画風にするときだけ書く |
 | `characters/<id>/source/` | 採用した元の画像（受け取ったもの） |
 | `characters/<id>/face.png` など・`params.json` | 書き出した受け渡しの形 |
 | `characters/<id>/matte/` | 背景のマスク（`cloud matte` が Modal で作る）と、その記録 `matte.json`。リポジトリに入れる（書き出しを Modal 無しで再現するため） |
-| `src/artgen/` | `config`（読み込み）・`prompt`（組み立て）・`pnginfo`（条件の読み書き）・`mask`（描き直す範囲）・`selection`（採用した絵の置き場・run の候補探し）・`intake`（採用した絵の取り込み）・`export`（書き出し）・`forge`（生成。Modal の上で動く）・`jobs`（Modal のジョブ）・`local`（`local/` の置き場）・`rounds`（1 回りの候補の記録）・`review_page`（候補のページ）・`matte`（背景のマスクの置き場と読み込み・候補のマスクのキャッシュ）・`cutout`（範囲の切り抜きと背景を透明にする描画）・`cutout_review`（切り出しの承認用ページ）・`modal_app`（Modal の入口）・`cloud`（Modal の道の CLI） |
+| `src/artgen/` | `config`（読み込み）・`prompt`（組み立て）・`pnginfo`（条件の読み書き）・`mask`（描き直す範囲）・`selection`（採用した絵の置き場・run の置き場の名前）・`intake`（採用した絵の取り込み）・`export`（書き出し）・`forge`（生成。Modal の上で動く）・`jobs`（Modal のジョブ）・`local`（`local/` の置き場）・`rounds`（1 回りの候補の記録）・`review_page`（候補のページ）・`matte`（背景のマスクの置き場と読み込み・候補のマスクのキャッシュ）・`cutout`（範囲の切り抜きと背景を透明にする描画）・`cutout_review`（切り出しの承認用ページ）・`inpaint_review`（描き直す範囲の承認ページ）・`modal_app`（Modal の入口）・`cloud`（Modal の道の CLI） |
 
 ---
 
 ## 2. Modal で作る
 
 たくさんの候補を作るときは、Claude がこのサーバーから Modal の GPU（T4）で作る。依頼者は、候補のページ（Artifact）を見て番号で答えるだけ。型 face は、左向きの頭から胸までの構図で作る（右向きに出た顔は、採用のときに `--flip` で反転する）。画風は、`character.yaml` に `style` があればその画風、無ければ `defaults.yaml` の `style` になる。
-
-表情の差分は、まだ作れない（描き直す処理 `Forge.inpaint` を Modal から呼ぶ処理が無い）。書き出しと切り出しは、表情の絵（`face_<表情>.png`）があれば扱える。
 
 ### 最初の一度
 
@@ -60,7 +58,7 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
    ]
    ```
 
-   キーは `char`・`template` と、`n`（枚数）か `seeds`（シードの一覧）のどちらか一方、任意で `extra`・`remove`・`extra_negative`・`remove_negative`・`guidance`・`steps`（タグの追加・削除と、生成の強さ・段数）。画風（`style`）は書けない（デフォルトの画風か、`character.yaml` の `style` で作る）。誤りは Modal を起動する前に、`ファイル名: [番号].キー: 理由` で止まる。顔以外（全身など）のジョブは、`local/selected/<id>/face.png` があればそれを Modal の上に置き、顔の画風を引き継ぐ
+   キーは `char`・`template` と、`n`（枚数）か `seeds`（シードの一覧）のどちらか一方、任意で `extra`・`remove`・`extra_negative`・`remove_negative`・`guidance`・`steps`（タグの追加・削除と、生成の強さ・段数）。画風（`style`）は書けない（デフォルトの画風か、`character.yaml` の `style` で作る）。誤りは Modal を起動する前に、`ファイル名: [番号].キー: 理由` で止まる。表情の差分のキーは[表情の差分を作る](#表情の差分を作る)。顔以外（全身など）のジョブは、`local/selected/<id>/face.png` があればそれを Modal の上に置き、顔の画風を引き継ぐ
 2. `.venv/bin/python -m artgen.cloud generate --jobs local/jobs/<ファイル>.json` — Modal で作り、`local/runs/` に置き、回りの記録（`local/rounds/<日時>.json`）と候補のページ（同名の `.html`）を作る
 3. 候補のページを Artifact で依頼者に見せる。番号で答えてもらう
 4. `.venv/bin/python -m artgen.cloud adopt local/rounds/<日時>.json <番号> [--flip]` で採用する（`--flip` は顔だけ左右反転する）。ページを作り直すときは `page <回りの記録>`
@@ -70,13 +68,31 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
 
 候補（`local/runs/`）と回りの記録（`local/rounds/`）は、同じ名前のものが既にあれば置き換えずに止まる。
 
+### 表情の差分を作る
+
+取り込み済みの顔の一部（`character.yaml` の `inpaint_box`）だけを描き直して、表情の違う顔を作る。枠の外は元の顔と画素まで同じになる。
+
+1. `character.yaml` の `expressions` に表情を書く。`inpaint_box: [x0, y0, x1, y1]`（顔の元絵の画素）は、Claude が `source/face.png` を見て書く。型に既定の範囲は無い
+2. `.venv/bin/python -m artgen.inpaint_review <id> [<id> ...]` — 顔の元絵に赤枠を重ねた承認ページを作る（1 人なら `local/check/<id>/inpaint.html`、何人分かなら `local/check/inpaint.html`）。Artifact で依頼者に見せ、OK を受ける
+3. ジョブに `expression` を足して `cloud generate` する（`template` は `face` だけ）
+
+   ```json
+   [{"char": "knight", "template": "face", "expression": "hurt", "n": 4}]
+   ```
+
+   任意の `strength`（描き直しの強さ。0 より大きく 1 以下）で、型の値（0.8）を変えられる（1.0 まで上げると顔が描き直され、範囲の端がぼやける）。`expression` の無いジョブには書けない
+4. 候補のページ（元の顔を 1 枚並べる）を見て番号で答え、`adopt`（`--flip` は使えない）→ `install` → `export`
+
+描き直す元は、取り込み済みの `characters/<id>/source/face.png`（clone し直しても表情を足せる）。顔を採用し直して `install` していないときは、`generate` も `adopt` も止まる。元の顔が生成の条件を持たない・大きさが型 face と違う・透明度がある（RGB でない）・範囲が絵の外、などの誤りは、Modal を起動する前に止まる。画風は元の顔に合わせる。表情と全身を 1 回で頼み、使う顔が 2 通りになるときは止まるので、ジョブのファイルを分ける。
+
+顔を採用し直して `install` すると、前の顔から作った表情は持ち越さない。顔が変わったら、`inpaint_box` も承認ページで確かめ直す。
+
 ### `local/` の中身（リポジトリに入れない）
 
 | 場所 | 内容 |
 |---|---|
 | `local/runs/<キャラクター>/<種類>/<日時>/` | Modal で作った候補 |
-| `local/selected/<id>/` | 採用した絵（`face.png`・`fullbody.png`）。顔を採り直すと、古いものは `replaced/<日時>/` へ退く |
-| `local/packs/` | 採用の置き場が使う zip の置き場（Modal の道では使わない） |
+| `local/selected/<id>/` | 採用した絵（`face.png`・`face_<表情>.png`・`fullbody.png`）。顔を採り直すと、前の顔の表情は `replaced/<日時>/` へ退く |
 | `local/rounds/` | 回りの記録（`.json`）と候補のページ（`.html`） |
 | `local/installed/<id>.json` | 前回の `install` で `local/selected/<id>/` から入れた絵の名前と SHA-256 |
 | `local/jobs/` | ジョブのファイル |
@@ -175,7 +191,7 @@ cutouts:
 uv venv .venv && uv pip install -e '.[dev]' && .venv/bin/pytest
 ```
 
-`src/artgen/forge.py` の `load_pipeline()`・`attach()`・`show_one()`・`show()` だけが torch・diffusers を使う。それ以外は、どちらが無くても動く。
+`src/artgen/forge.py` の `load_pipeline()`・`attach()` だけが torch・diffusers を使う。それ以外は、どちらが無くても動く。
 
 ---
 

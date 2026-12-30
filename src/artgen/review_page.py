@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import io
 from pathlib import Path
@@ -76,8 +77,8 @@ def _cut_uri(path: Path, mask_path: Path, size: int, color: str | None) -> str:
     return _jpeg_uri(flat.convert("RGB"))
 
 
-def _thumb_uri(path: Path, size: int = THUMB) -> str:
-    with Image.open(path) as im:
+def _thumb_uri(source: Path | io.BytesIO, size: int = THUMB) -> str:
+    with Image.open(source) as im:
         im = im.convert("RGB")
         im.thumbnail((size, size), Image.Resampling.LANCZOS)
     return _jpeg_uri(im)
@@ -93,8 +94,8 @@ def _tags_text(overrides: dict) -> str:
     return " / ".join(parts) if parts else "足し引きなし"
 
 
-def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str]:
-    """(HTML, キャラクター名) を返す。"""
+def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str, str | None]:
+    """(HTML, キャラクター名, 表情の元にした顔の SHA-256 か None) を返す。"""
     try:
         params = read_params(c.path)
     except (MissingParamsError, OSError):
@@ -108,13 +109,16 @@ def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str]:
         )
     else:
         images = f'<img alt="{c.number} 番" src="{_thumb_uri(c.path)}">'
+    kind = str(params.get("template", ""))
+    if params.get("source"):  # 表情の候補（顔の一部を描き直した絵）
+        kind += f"（表情 {params.get('expression', '不明')}）"
     body = (
         f"<figure>{images}"
         f"<figcaption><b>{c.number} 番</b> シード {html.escape(str(params.get('seed', '不明')))}"
-        f" / {html.escape(str(params.get('template', '')))}<br>"
+        f" / {html.escape(kind)}<br>"
         f"{html.escape(_tags_text(overrides))}<br>{html.escape(c.path.name)}</figcaption></figure>"
     )
-    return body, str(params.get("character", ""))
+    return body, str(params.get("character", "")), params.get("source_sha256")
 
 
 def _heading(char: str, root: Path | None) -> str:
@@ -129,6 +133,19 @@ def _heading(char: str, root: Path | None) -> str:
     return html.escape(char or "不明")
 
 
+def _base_figure(char: str, root: Path | None, shas: set[str]) -> str:
+    """表情の元にした顔（番号なし）。今の source/face.png が候補の元と同じときだけ出す。"""
+    if root is None or not shas:
+        return ""
+    face = root / "characters" / char / "source" / "face.png"
+    if not face.is_file():
+        return ""
+    data = face.read_bytes()  # 照合した中身をそのまま出す（読み直すと、間に差し替わった絵が出る）
+    if hashlib.sha256(data).hexdigest() not in shas:
+        return ""
+    return f'<figure><img alt="元の顔" src="{_thumb_uri(io.BytesIO(data))}"><figcaption>元の顔</figcaption></figure>'
+
+
 def _preview_background(root: Path | None) -> str | None:
     if root is None:
         return None
@@ -141,20 +158,28 @@ def _preview_background(root: Path | None) -> str | None:
 def build_page(round_: Round, out_path: Path, root: Path | None = None) -> Path:
     preview_bg = _preview_background(root)
     groups: dict[str, list[str]] = {}  # 最初に出た順で、キャラクターごとにまとめる
+    base_shas: dict[str, set[str]] = {}
+    can_flip = False  # 表情の候補は左右反転できない
     for c in sorted(round_.candidates, key=lambda c: c.number):
-        fig, char = _figure(c, preview_bg)
+        fig, char, base_sha = _figure(c, preview_bg)
         groups.setdefault(char, []).append(fig)
+        if base_sha:
+            base_shas.setdefault(char, set()).add(base_sha)
+        else:
+            can_flip = True
     chars = [c for c in groups if c]
     sections = "".join(
-        f'<h2>{_heading(char, root)}</h2><div class="grid">{"".join(figs)}</div>' for char, figs in groups.items()
+        f'<h2>{_heading(char, root)}</h2><div class="grid">'
+        f'{_base_figure(char, root, base_shas.get(char, set()))}{"".join(figs)}</div>' for char, figs in groups.items()
     )
+    how = "（「採用」か「左右反転して採用」）" if can_flip else ""
     title = f"候補 {'・'.join(chars) or '不明'} {round_.run_id}"
     page = (
         '<!doctype html><html lang="ja"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body><main>"
         f"<h1>{html.escape(title)}</h1>"
-        '<p class="lead">採用する候補を、番号で教えてください（「採用」か「左右反転して採用」）。'
+        f'<p class="lead">採用する候補を、番号で教えてください{how}。'
         "2 枚並んでいるときは、右が背景を消した絵です。</p>"
         f"{sections}</main></body></html>"
     )
