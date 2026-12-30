@@ -109,3 +109,28 @@ def test_page_cut_thumbnail_without_preview_background_uses_checker(repo, tmp_pa
     pixels = {cut.getpixel((x, y)) for x in range(0, cut.width, 4) for y in range(0, cut.height, 4)}
     assert any(abs(p[0] - 0xDF) < 12 and abs(p[2] - 0xE8) < 12 for p in pixels)
     assert any(min(p) > 247 for p in pixels)
+
+
+def make_expression_round(repo):
+    forge = make_forge(repo)
+    source = repo / "characters/c1/source/face.png"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(forge.generate("c1", "face", seeds=[1])[0].read_bytes())
+    made = forge.inpaint("c1", "hurt", source=source, seeds=[5, 6])
+    return read_round(new_round(repo / "local" / "rounds", "e1", made))
+
+
+def test_page_shows_expression_name_and_base_face(repo, tmp_path):
+    html = build_page(make_expression_round(repo), tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
+    assert "表情 hurt" in html
+    assert html.count("<figcaption>元の顔") == 1
+    assert html.count("番</b>") == 2  # 元の顔には番号を付けない
+    assert html.index("<figcaption>元の顔") < html.index("1 番</b>")
+
+
+def test_page_omits_base_face_that_does_not_match(repo, tmp_path):
+    round_ = make_expression_round(repo)
+    other = make_forge(repo).generate("c2", "face", seeds=[9])[0]
+    (repo / "characters/c1/source/face.png").write_bytes(other.read_bytes())
+    html = build_page(round_, tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
+    assert "元の顔" not in html and "表情 hurt" in html

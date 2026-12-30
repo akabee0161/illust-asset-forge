@@ -19,6 +19,7 @@ from artgen.config import ConfigError, load_character, load_preview_background
 from artgen.matte import candidate_matte_path, harden
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.rounds import Candidate, Round
+from artgen.selection import file_sha256
 
 THUMB = 320
 THUMB_PAIR = 240  # 背景を消した絵と 2 枚並べるときの長辺
@@ -93,8 +94,8 @@ def _tags_text(overrides: dict) -> str:
     return " / ".join(parts) if parts else "足し引きなし"
 
 
-def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str]:
-    """(HTML, キャラクター名) を返す。"""
+def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str, str | None]:
+    """(HTML, キャラクター名, 表情の元にした顔の SHA-256 か None) を返す。"""
     try:
         params = read_params(c.path)
     except (MissingParamsError, OSError):
@@ -108,13 +109,16 @@ def _figure(c: Candidate, preview_bg: str | None) -> tuple[str, str]:
         )
     else:
         images = f'<img alt="{c.number} 番" src="{_thumb_uri(c.path)}">'
+    kind = str(params.get("template", ""))
+    if params.get("source"):  # 表情の候補（顔の一部を描き直した絵）
+        kind += f"（表情 {params.get('expression', '不明')}）"
     body = (
         f"<figure>{images}"
         f"<figcaption><b>{c.number} 番</b> シード {html.escape(str(params.get('seed', '不明')))}"
-        f" / {html.escape(str(params.get('template', '')))}<br>"
+        f" / {html.escape(kind)}<br>"
         f"{html.escape(_tags_text(overrides))}<br>{html.escape(c.path.name)}</figcaption></figure>"
     )
-    return body, str(params.get("character", ""))
+    return body, str(params.get("character", "")), params.get("source_sha256")
 
 
 def _heading(char: str, root: Path | None) -> str:
@@ -129,6 +133,16 @@ def _heading(char: str, root: Path | None) -> str:
     return html.escape(char or "不明")
 
 
+def _base_figure(char: str, root: Path | None, shas: set[str]) -> str:
+    """表情の元にした顔（番号なし）。今の source/face.png が候補の元と同じときだけ出す。"""
+    if root is None or not shas:
+        return ""
+    face = root / "characters" / char / "source" / "face.png"
+    if not face.is_file() or file_sha256(face) not in shas:
+        return ""
+    return f'<figure><img alt="元の顔" src="{_thumb_uri(face)}"><figcaption>元の顔</figcaption></figure>'
+
+
 def _preview_background(root: Path | None) -> str | None:
     if root is None:
         return None
@@ -141,12 +155,16 @@ def _preview_background(root: Path | None) -> str | None:
 def build_page(round_: Round, out_path: Path, root: Path | None = None) -> Path:
     preview_bg = _preview_background(root)
     groups: dict[str, list[str]] = {}  # 最初に出た順で、キャラクターごとにまとめる
+    base_shas: dict[str, set[str]] = {}
     for c in sorted(round_.candidates, key=lambda c: c.number):
-        fig, char = _figure(c, preview_bg)
+        fig, char, base_sha = _figure(c, preview_bg)
         groups.setdefault(char, []).append(fig)
+        if base_sha:
+            base_shas.setdefault(char, set()).add(base_sha)
     chars = [c for c in groups if c]
     sections = "".join(
-        f'<h2>{_heading(char, root)}</h2><div class="grid">{"".join(figs)}</div>' for char, figs in groups.items()
+        f'<h2>{_heading(char, root)}</h2><div class="grid">'
+        f'{_base_figure(char, root, base_shas.get(char, set()))}{"".join(figs)}</div>' for char, figs in groups.items()
     )
     title = f"候補 {'・'.join(chars) or '不明'} {round_.run_id}"
     page = (
