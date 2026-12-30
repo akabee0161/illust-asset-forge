@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 from collections.abc import Callable
@@ -15,11 +14,8 @@ from PIL import Image, ImageOps
 from artgen.config import ConfigError
 from artgen.pnginfo import MissingParamsError, read_params, save_png
 
-BOX_FILE = "selection.json"
 FACE_NAME = "face.png"
 _STAMP = "%Y%m%d_%H%M%S"
-
-Box = tuple[int, int, int, int]
 
 
 def file_sha256(path: Path) -> str:
@@ -196,9 +192,7 @@ class SelectionStore:
         return dest
 
     def _move_aside(self, char_dir: Path, when: datetime) -> None:
-        targets = sorted(char_dir.glob("face_*.png")) + [
-            p for p in [char_dir / BOX_FILE] if p.is_file()
-        ]
+        targets = sorted(char_dir.glob("face_*.png"))
         if not targets:
             return
         base = char_dir / "replaced"
@@ -233,29 +227,6 @@ class SelectionStore:
                 pass
         self._moves, self._created_dirs = [], []
         self.last_moved, self.last_replaced = [], None
-
-    def read_box(self, char_id: str) -> Box | None:
-        path = self.selected_dir / char_id / BOX_FILE
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as e:
-            raise ConfigError(f"{char_id}/{BOX_FILE}: 読めない: {e}") from e
-        box = data.get("inpaint_box") if isinstance(data, dict) else None
-        if (
-            not isinstance(box, list)
-            or len(box) != 4
-            or not all(isinstance(v, int) and not isinstance(v, bool) for v in box)
-        ):
-            raise ConfigError(f"{char_id}/{BOX_FILE}: inpaint_box: 整数 4 つの [x0, y0, x1, y1] でない")
-        return (box[0], box[1], box[2], box[3])
-
-    def save_box(self, char_id: str, box: Box) -> Path:
-        path = self.selected_dir / char_id / BOX_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"inpaint_box": list(box)}), encoding="utf-8")
-        return path
 
 
 def run_kind(template: str, expression: str | None = None) -> str:

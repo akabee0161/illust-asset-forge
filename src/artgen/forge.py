@@ -255,21 +255,15 @@ class Forge:
 
     # --- 表情（inpaint） -----------------------------------------------
 
-    def resolve_box(self, char_id: str) -> tuple[tuple[int, int, int, int], str]:
-        """inpaint の範囲と出どころ（"selection.json" | "character.yaml" | "型の既定"）を返す。"""
-        box = self.selected.read_box(char_id)
-        if box is not None:
-            return box, "selection.json"
-        character = load_character(self.root, char_id)
-        if character.inpaint_box is not None:
-            return character.inpaint_box, "character.yaml"
-        tpl = load_template(self.root, "face")
-        if tpl.inpaint_box is not None:
-            return tpl.inpaint_box, "型の既定"
-        raise ConfigError(
-            f"{char_id}: inpaint_box: 範囲がどこにも無い。範囲のセルで決めて selection.json に保存するか、"
-            f"characters/{char_id}/character.yaml の inpaint_box か templates/face.yaml の inpaint.box に書く"
-        )
+    def resolve_box(self, char_id: str) -> tuple[int, int, int, int]:
+        """描き直す範囲（character.yaml の inpaint_box）。"""
+        box = load_character(self.root, char_id).inpaint_box
+        if box is None:
+            raise ConfigError(
+                f"characters/{char_id}/character.yaml: inpaint_box: 範囲が無い。顔の元絵を見て書き、"
+                "python -m artgen.inpaint_review で確かめる"
+            )
+        return box
 
     def inpaint(
         self,
@@ -297,7 +291,7 @@ class Forge:
         result_dir = run_dir(self.out_dir, char_id, run_kind("face", expression), run_id)
 
         # GPU を回す前に、入力の誤りをすべて止める
-        box, box_from = self.resolve_box(char_id)
+        box = self.resolve_box(char_id)
         if tpl.inpaint_strength is None or tpl.inpaint_feather is None:
             raise ConfigError("templates/face.yaml: inpaint: strength と feather が無い")
         if source is None:
@@ -317,17 +311,12 @@ class Forge:
                 f"source: 画像の大きさが型 face と違う: {original.size[0]}x{original.size[1]}"
                 f"（必要: {tpl.width}x{tpl.height}）"
             )
-        box_file = {
-            "selection.json": f"selected/{char_id}/selection.json",
-            "character.yaml": f"characters/{char_id}/character.yaml",
-            "型の既定": "templates/face.yaml",
-        }[box_from]
         try:
             check_box(box, original.size)
             check_feather(box, tpl.inpaint_feather)
         except ConfigError as e:
-            raise ConfigError(f"{box_file}: {e}") from e
-        print(f"{char_id}: inpaint の範囲 {tuple(box)}（{box_from}）")
+            raise ConfigError(f"characters/{char_id}/character.yaml: {e}") from e
+        print(f"{char_id}: inpaint の範囲 {tuple(box)}")
         mask = make_mask(original.size, box)
 
         recorded = self._recorded_style_overrides(

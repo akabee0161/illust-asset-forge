@@ -47,7 +47,7 @@ def repo(tmp_path):
     write(tmp_path, "styles/s.yaml", "prompt: [masterpiece]\nnegative: [lowres]\n")
     write(tmp_path, "templates/face.yaml",
           "width: 1024\nheight: 1024\nprompt: [portrait]\nnegative: [full body]\n"
-          "export_size: 256\ninpaint: {strength: 0.6, feather: 24, box: [320, 260, 720, 660]}\n")
+          "export_size: 256\ninpaint: {strength: 0.6, feather: 24}\n")
     write(tmp_path, "templates/fullbody.yaml",
           "width: 832\nheight: 1216\nprompt: [full body]\nnegative: []\nexport_size: null\n")
     write(tmp_path, "characters/c1/character.yaml", CHARACTER.format(box="[100, 100, 400, 300]"))
@@ -179,25 +179,6 @@ def make_source(tmp_path, size=(1024, 1024), color=(200, 0, 0)):
     return p
 
 
-def test_inpaint_requires_box_somewhere(repo, pipe, tmp_path):
-    write(repo, "templates/face.yaml",
-          "width: 1024\nheight: 1024\nprompt: [portrait]\nnegative: [full body]\n"
-          "export_size: 256\ninpaint: {strength: 0.6, feather: 24}\n")
-    f = Forge(pipe, repo, tmp_path / "runs", lambda s: s, dict(ENV))
-    with pytest.raises(ConfigError) as e:
-        f.inpaint("nobox", "hurt", make_source(tmp_path), n=1)
-    assert "inpaint_box" in str(e.value) and "selection.json" in str(e.value)
-    assert pipe.calls == []
-
-
-def test_inpaint_rejects_bad_selection_box_naming_its_file(forge, pipe, tmp_path):
-    forge.selected.save_box("c1", (10, 10, 2000, 500))
-    with pytest.raises(ConfigError) as e:
-        forge.inpaint("c1", "hurt", make_source(tmp_path), n=1)
-    assert "selection.json" in str(e.value) and "inpaint_box" in str(e.value)
-    assert pipe.calls == []
-
-
 def test_inpaint_uses_adopted_face_by_default(forge, pipe):
     adopt(forge, forge.generate("c1", "face", seeds=[1])[0])
     p = forge.inpaint("c1", "hurt", seeds=[3])[0]
@@ -208,20 +189,6 @@ def test_inpaint_without_adopted_face_says_what_to_do(forge, pipe):
     with pytest.raises(ConfigError, match="顔を採用"):
         forge.inpaint("c1", "hurt", seeds=[3])
     assert pipe.calls == []
-
-
-def test_resolve_box_precedence(forge):
-    assert forge.resolve_box("c1") == ((100, 100, 400, 300), "character.yaml")
-    assert forge.resolve_box("nobox") == ((320, 260, 720, 660), "型の既定")
-    forge.selected.save_box("c1", (10, 10, 500, 500))
-    assert forge.resolve_box("c1") == ((10, 10, 500, 500), "selection.json")
-
-
-def test_inpaint_prints_and_records_box_source(forge, capsys):
-    adopt(forge, forge.generate("nobox", "face", seeds=[1])[0])
-    p = forge.inpaint("nobox", "hurt", seeds=[3])[0]
-    assert read_params(p)["inpaint_box"] == [320, 260, 720, 660]
-    assert "型の既定" in capsys.readouterr().out
 
 
 def test_expression_inherits_face_style(forge):
@@ -557,3 +524,13 @@ def test_style_argument_beats_inherited_definition(forge, pipe):
     p = forge.generate("c1", "fullbody", seeds=[2], style="t")[0]
     assert read_params(p)["style"] == "t"
     assert "style_definition" not in read_params(p)["overrides"]
+
+
+def test_inpaint_without_box_names_the_character_file(forge, pipe, tmp_path):
+    with pytest.raises(ConfigError, match=r"characters/nobox/character\.yaml: inpaint_box"):
+        forge.inpaint("nobox", "hurt", make_source(tmp_path), seeds=[1])
+    assert pipe.calls == []
+
+
+def test_resolve_box_reads_the_character_file(forge):
+    assert forge.resolve_box("c1") == (100, 100, 400, 300)

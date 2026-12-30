@@ -47,7 +47,6 @@ def selected(tmp_path):
     d = tmp_path / "selected"
     write_png(d / "c1/face.png", overrides={"extra": ["scar"], "style": "t"})
     write_png(d / "c1/face_hurt.png")
-    (d / "c1/selection.json").write_text(json.dumps({"inpaint_box": [10, 20, 300, 400]}), encoding="utf-8")
     return d
 
 
@@ -79,14 +78,6 @@ def test_report_lists_write_backs(repo, selected):
     text = "\n".join(r.write_back)
     assert "face.png" in text and "scar" in text
     assert "style" in text and "t" in text
-    assert "inpaint_box" in text and "[10, 20, 300, 400]" in text
-
-
-def test_report_omits_unchanged_box_and_empty_overrides(repo, selected):
-    (selected / "c1/selection.json").write_text(json.dumps({"inpaint_box": [1, 2, 30, 40]}), encoding="utf-8")
-    write_png(selected / "c1/face.png")
-    [r] = install_selection(repo, selected)
-    assert r.write_back == []
 
 
 def test_install_checks_everything_before_writing(repo, selected):
@@ -165,16 +156,9 @@ def test_install_validates_second_character_before_touching_first(repo, selected
 def test_install_rejects_folder_without_png(repo, tmp_path):
     d = tmp_path / "selected"
     (d / "c1").mkdir(parents=True)
-    (d / "c1/selection.json").write_text(json.dumps({"inpaint_box": [1, 2, 3, 4]}), encoding="utf-8")
+    (d / "c1/.keep").write_text("", encoding="utf-8")
     with pytest.raises(ConfigError, match="取り込む PNG が無い"):
         install_selection(repo, d)
-
-
-@pytest.mark.parametrize("content", [b"[1, 2]", b"\xff\xfe\x00bad", b"null"])
-def test_install_rejects_odd_selection_json(repo, selected, content):
-    (selected / "c1/selection.json").write_bytes(content)
-    with pytest.raises(ConfigError, match="selection.json"):
-        install_selection(repo, selected)
 
 
 def _expression_with_hash(path, face):
@@ -216,21 +200,6 @@ def _expr_with_box(path, box):
     })
 
 
-def test_write_back_uses_box_the_expression_was_made_with(repo, selected):
-    # 表情を作ったあとで範囲を動かした（selection.json は新しい範囲）
-    _expr_with_box(selected / "c1/face_hurt.png", [5, 6, 70, 80])
-    [r] = install_selection(repo, selected)
-    boxes = [w for w in r.write_back if w.startswith("inpaint_box")]
-    assert boxes == ["inpaint_box: [5, 6, 70, 80] を character.yaml へ"]
-
-
-def test_write_back_lists_default_box_without_selection_json(repo, selected):
-    (selected / "c1/selection.json").unlink()
-    _expr_with_box(selected / "c1/face_hurt.png", [320, 260, 720, 660])  # 型の既定で作った
-    [r] = install_selection(repo, selected)
-    assert "inpaint_box: [320, 260, 720, 660] を character.yaml へ" in r.write_back
-
-
 def test_write_back_omits_used_box_equal_to_yaml(repo, selected):
     _expr_with_box(selected / "c1/face_hurt.png", [1, 2, 30, 40])
     [r] = install_selection(repo, selected)
@@ -265,16 +234,6 @@ def test_install_rejects_expression_made_from_flipped_candidate(repo, selected):
 
 
 _BAD_BOXES = [[1, 2, 3], [-1, 0, 5, 5], [5, 0, 5, 9], [0, 9, 5, 3], [0, 0, 1.5, 4], [0, 0, True, 4], "x"]
-
-
-@pytest.mark.parametrize("box", _BAD_BOXES)
-def test_install_rejects_invalid_box_in_selection_json(repo, selected, box):
-    (selected / "c1/selection.json").write_text(json.dumps({"inpaint_box": box}), encoding="utf-8")
-    before = {p.name: p.read_bytes() for p in (repo / "characters/c1/source").iterdir()}
-    with pytest.raises(ConfigError, match=r"c1/selection\.json: inpaint_box"):
-        install_selection(repo, selected)
-    assert {p.name: p.read_bytes() for p in (repo / "characters/c1/source").iterdir()} == before
-    assert not (repo / "characters/c1/.source.new").exists()
 
 
 @pytest.mark.parametrize("box", _BAD_BOXES)
@@ -404,3 +363,16 @@ def test_rollback_reports_new_source_it_could_not_remove_on_first_install(repo, 
     message = str(info.value)
     assert "characters/c1/source" in message and "busy" in message
     assert "控えは無い" in message  # 控えの改名ではなく、残った source の後処理を案内する
+
+
+def test_report_omits_empty_overrides(repo, selected):
+    write_png(selected / "c1/face.png")
+    [r] = install_selection(repo, selected)
+    assert r.write_back == []
+
+
+def test_write_back_uses_box_the_expression_was_made_with(repo, selected):
+    _expr_with_box(selected / "c1/face_hurt.png", [5, 6, 70, 80])
+    [r] = install_selection(repo, selected)
+    boxes = [w for w in r.write_back if w.startswith("inpaint_box")]
+    assert boxes == ["inpaint_box: [5, 6, 70, 80] を character.yaml へ"]

@@ -52,15 +52,14 @@ def test_repo_does_not_mention_the_game():
             assert word not in text.lower(), f"{path.relative_to(ROOT)} に {word} がある"
 
 
-def test_face_template_is_left_facing_upper_body_with_default_box():
+def test_face_template_is_left_facing_upper_body_without_box():
     face = load_template(ROOT, "face")
     assert "upper body" in face.prompt
     assert "portrait" not in face.prompt
     assert "upper body" not in face.negative
     assert "looking to the side" in face.prompt
-    assert face.inpaint_box is not None
-    check_box(face.inpaint_box, (face.width, face.height))
-    check_feather(face.inpaint_box, face.inpaint_feather)
+    raw = yaml.safe_load((ROOT / "templates" / "face.yaml").read_text(encoding="utf-8"))
+    assert "box" not in raw["inpaint"]
 
 
 def test_default_style_exists():

@@ -97,15 +97,13 @@ def test_adopt_flip_only_for_face(store, expression_candidate, fullbody_candidat
             store.adopt(c, flip=True)
 
 
-def test_readopting_face_moves_expressions_and_box(store, candidate, expression_candidate):
+def test_readopting_face_moves_expressions(store, candidate, expression_candidate):
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
     store.adopt(candidate, now=lambda: datetime(2026, 11, 22, 10, 0, 0))
     moved = store.selected_dir / "c1" / "replaced" / "20261122_100000"
-    assert (moved / "face_hurt.png").is_file() and (moved / "selection.json").is_file()
+    assert (moved / "face_hurt.png").is_file()
     assert not (store.selected_dir / "c1" / "face_hurt.png").exists()
-    assert store.read_box("c1") is None
 
 
 def test_adopt_without_params_writes_nothing(store, tmp_path):
@@ -116,29 +114,15 @@ def test_adopt_without_params_writes_nothing(store, tmp_path):
     assert not store.selected_dir.exists() or not any(store.selected_dir.rglob("*.png"))
 
 
-def test_box_roundtrip_and_face_style(store, candidate):
+def test_face_style_of_adopted_face(store, candidate):
     assert store.face_style("c1") is None
     store.adopt(candidate)
     assert store.face_style("c1") == "s"
-    store.save_box("c1", (10, 20, 300, 400))
-    assert store.read_box("c1") == (10, 20, 300, 400)
-
-
-def test_read_box_broken_file_is_config_error(store):
-    d = store.selected_dir / "c1"
-    d.mkdir(parents=True)
-    (d / "selection.json").write_text("{broken", encoding="utf-8")
-    with pytest.raises(ConfigError, match="selection.json"):
-        store.read_box("c1")
-    (d / "selection.json").write_text('{"inpaint_box": [1, 2]}', encoding="utf-8")
-    with pytest.raises(ConfigError, match="inpaint_box"):
-        store.read_box("c1")
 
 
 def test_adopt_save_failure_keeps_previous_state(store, candidate, expression_candidate, monkeypatch):
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
 
     def boom(*a, **k):
         raise OSError("disk full")
@@ -147,7 +131,7 @@ def test_adopt_save_failure_keeps_previous_state(store, candidate, expression_ca
     with pytest.raises(OSError):
         store.adopt(candidate)
     d = store.selected_dir / "c1"
-    assert (d / "face_hurt.png").is_file() and (d / "selection.json").is_file()
+    assert (d / "face_hurt.png").is_file()
     assert not (d / "replaced").exists()
 
 
@@ -156,7 +140,6 @@ def test_adopt_interrupt_after_publish_restores_whole_previous_state(
 ):
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
     d = store.selected_dir / "c1"
     before = {p.name: p.read_bytes() for p in d.iterdir()}
     real_replace = os.replace
@@ -199,7 +182,6 @@ def test_adopt_does_not_restore_stale_backup_from_earlier_failed_restore(
     # 現在の状態（顔・表情・範囲）を作り直してから、保存で失敗する採用を行う
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
     before = {p.name: p.read_bytes() for p in d.iterdir() if p != stale[0]}
 
     def boom(*a, **k):
@@ -307,10 +289,9 @@ def test_adopt_expression_without_recorded_hash_is_not_blocked(store, candidate,
 def test_adopt_records_moved_files_and_resets(store, candidate, expression_candidate):
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
     assert store.last_moved == []
     store.adopt(candidate, now=lambda: datetime(2026, 11, 22, 10, 0, 0))
-    assert sorted(store.last_moved) == ["face_hurt.png", "selection.json"]
+    assert sorted(store.last_moved) == ["face_hurt.png"]
     assert store.last_replaced == "20261122_100000"
     store.adopt(candidate)
     assert store.last_moved == [] and store.last_replaced is None
@@ -357,7 +338,6 @@ def _snapshot(d):
 def _adopted_state(store, candidate, expression_candidate):
     store.adopt(candidate)
     store.adopt(expression_candidate)
-    store.save_box("c1", (1, 2, 300, 400))
     return store.selected_dir / "c1"
 
 
@@ -384,6 +364,7 @@ def test_adopt_restores_moved_files_when_move_fails_partway(
     store, candidate, expression_candidate, monkeypatch
 ):
     d = _adopted_state(store, candidate, expression_candidate)
+    (d / "face_shout.png").write_bytes(b"second expression")  # 2 つ目を移すところで失敗させる
     before = _snapshot(d)
     real = shutil.move
     calls = []
@@ -470,10 +451,11 @@ def test_adopt_succeeds_with_warning_when_only_backup_removal_fails(
     assert store.last_warnings == []
 
 
-def test_first_adopt_interrupt_restores_box_even_when_removing_new_face_fails(store, candidate, monkeypatch):
-    # 顔が未採用でも範囲（selection.json）はある。顔の削除が失敗しても、範囲は元の場所へ戻す
-    store.save_box("c1", (1, 2, 300, 400))
+def test_first_adopt_interrupt_restores_expression_even_when_removing_new_face_fails(store, candidate, monkeypatch):
+    # 顔が未採用でも表情のファイルは残っていることがある。顔の削除が失敗しても、表情は元の場所へ戻す
     d = store.selected_dir / "c1"
+    d.mkdir(parents=True)
+    (d / "face_hurt.png").write_bytes(b"old expression")
     real_replace = os.replace
     real_unlink = type(candidate).unlink
 
@@ -492,5 +474,5 @@ def test_first_adopt_interrupt_restores_box_even_when_removing_new_face_fails(st
     with pytest.raises(KeyboardInterrupt) as info:
         store.adopt(candidate)
     monkeypatch.undo()
-    assert (d / "selection.json").is_file()
+    assert (d / "face_hurt.png").read_bytes() == b"old expression"
     assert any("face.png" in n and "busy" in n for n in info.value.__notes__)

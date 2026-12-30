@@ -12,8 +12,6 @@ from artgen.export import _accepted_names
 from artgen.pnginfo import read_params
 from artgen.selection import check_expression_source
 
-BOX_FILE = "selection.json"
-
 
 @dataclass
 class CharacterReport:
@@ -25,19 +23,6 @@ class CharacterReport:
 
 def _format_box(box) -> str:
     return "[" + ", ".join(str(v) for v in box) + "]"
-
-
-def _read_box(selection: Path, rel: str) -> list[int] | None:
-    try:
-        data = json.loads(selection.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
-        raise ConfigError(f"{rel}: 読めない: {e}") from e
-    if not isinstance(data, dict):
-        raise ConfigError(f"{rel}: JSON のオブジェクトでない")
-    box = data.get("inpaint_box")
-    if box is None:
-        return None
-    return list(parse_box(rel, "inpaint_box", box))
 
 
 def _visible_files(d: Path) -> list[Path]:
@@ -152,13 +137,9 @@ def install_selection(root: Path, selected_dir: Path) -> list[CharacterReport]:
         accepted = _accepted_names(list(character.expressions))
         pngs: list[Path] = []
         write_back: list[str] = []
-        selection_box: list[int] | None = None
         used_boxes: list[list[int]] = []  # 表情の PNG が実際に使った範囲
         for p in _visible_files(char_dir):
             where = f"{char_id}/{p.name}"
-            if p.name == BOX_FILE:
-                selection_box = _read_box(p, where)
-                continue
             if p.name not in accepted:
                 raise ConfigError(f"{where}: 受け付けない名前（受け付ける名前: {', '.join(accepted)}）")
             params = read_params(p)  # 無ければ MissingParamsError のまま上げる
@@ -179,9 +160,8 @@ def install_selection(root: Path, selected_dir: Path) -> list[CharacterReport]:
         if not pngs:
             raise ConfigError(f"{char_id}: 取り込む PNG が無い")
         # 表情を作ったときに使った範囲を優先する（後から範囲を動かしても、絵と合う方を戻す）
-        candidates = used_boxes or ([selection_box] if selection_box is not None else [])
         current = list(character.inpaint_box or ())
-        for box in candidates:
+        for box in used_boxes:
             if box != current:
                 write_back.append(f"inpaint_box: {_format_box(box)} を character.yaml へ")
 

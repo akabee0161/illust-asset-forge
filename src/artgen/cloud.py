@@ -208,7 +208,8 @@ def cmd_install(args: argparse.Namespace) -> None:
             (staged / char).mkdir(parents=True)
             fresh: dict[str, str] = {}
             for f in sorted(src.iterdir()):
-                if not f.is_file() or f.name.startswith("."):
+                # PNG だけを入れる（廃止した selection.json などが残っていても取り込みを止めない）
+                if not f.is_file() or f.name.startswith(".") or f.suffix != ".png":
                     continue
                 copy = staged / char / f.name
                 shutil.copy2(f, copy)

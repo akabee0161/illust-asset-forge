@@ -537,3 +537,10 @@ def test_adopt_takes_only_expressions_in_current_config(forge, tmp_path, removed
             cloud._check_expression_is_configured(forge.root, candidate)
     else:
         cloud._check_expression_is_configured(forge.root, candidate)
+
+
+def test_install_ignores_leftover_selection_json(cli_env, round_json):
+    assert cloud.main(["adopt", str(round_json), "2"]) == 0
+    (cli_env / "local/selected/c1/selection.json").write_text("{}", encoding="utf-8")
+    assert cloud.main(["install", "c1"]) == 0
+    assert not (cli_env / "characters/c1/source/selection.json").exists()
