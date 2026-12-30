@@ -1,6 +1,6 @@
 """このサーバー（Modal を呼ぶ側）の置き場と、条件に残す commit。
 
-候補・採用した絵はリポジトリに入れない `local/` に置く。Drive の置き場（Colab の道）とは別。
+候補・採用した絵はリポジトリに入れない `local/` に置く。
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ LOCAL_DIR = "local"
 class LocalDirs:
     runs: Path
     selected: Path
-    packs: Path
     rounds: Path
     installed: Path
 
@@ -27,7 +26,7 @@ def local_dirs(root: Path) -> LocalDirs:
     """`root/local/` の下の置き場。作りはしない（作るのは書く側）。"""
     base = Path(root) / LOCAL_DIR
     return LocalDirs(
-        runs=base / "runs", selected=base / "selected", packs=base / "packs", rounds=base / "rounds",
+        runs=base / "runs", selected=base / "selected", rounds=base / "rounds",
         installed=base / "installed",
     )
 

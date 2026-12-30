@@ -2,7 +2,7 @@
 
 modal はこのモジュールの中でだけ import する。torch・diffusers は `generate_remote` の中（`forge` 経由）でだけ使う。
 GPU は T4 に固定する。別の GPU への切り替えは書かない（同じシードでも GPU が違うと絵が変わるため）。
-イメージの版は requirements-colab.txt と、PNG の条件に残っている版に合わせる。
+イメージの版は、PNG の条件に残っている版に合わせる（変えると同じシードでも絵が変わりうる）。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ image = (
     .add_local_dir(
         FORGE_DIR, "/root/forge",
         ignore=[
-            "local", ".venv", "src", "**/__pycache__", "**/*.egg-info", ".pytest_cache", "tests", "notebooks",
+            "local", ".venv", "src", "**/__pycache__", "**/*.egg-info", ".pytest_cache", "tests",
             "characters/*/source", "characters/*/*.png", "characters/*/params.json", "characters/*/matte",
         ],
     )

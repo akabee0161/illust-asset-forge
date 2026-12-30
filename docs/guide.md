@@ -76,7 +76,6 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
 |---|---|
 | `local/runs/<キャラクター>/<種類>/<日時>/` | Modal で作った候補 |
 | `local/selected/<id>/` | 採用した絵（`face.png`・`fullbody.png`）。顔を採り直すと、古いものは `replaced/<日時>/` へ退く |
-| `local/packs/` | 採用の置き場が使う zip の置き場（Modal の道では使わない） |
 | `local/rounds/` | 回りの記録（`.json`）と候補のページ（`.html`） |
 | `local/installed/<id>.json` | 前回の `install` で `local/selected/<id>/` から入れた絵の名前と SHA-256 |
 | `local/jobs/` | ジョブのファイル |
@@ -175,7 +174,7 @@ cutouts:
 uv venv .venv && uv pip install -e '.[dev]' && .venv/bin/pytest
 ```
 
-`src/artgen/forge.py` の `load_pipeline()`・`attach()`・`show_one()`・`show()` だけが torch・diffusers を使う。それ以外は、どちらが無くても動く。
+`src/artgen/forge.py` の `load_pipeline()`・`attach()` だけが torch・diffusers を使う。それ以外は、どちらが無くても動く。
 
 ---
 

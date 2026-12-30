@@ -82,7 +82,7 @@ def test_remove_ignores_weight_in_character_tag():
     assert "eyebrows" not in p.positive
 
 
-def test_weighted_tag_with_comma_survives_notebook_string():
+def test_weighted_tag_with_comma_survives_as_one_string():
     style, template, character = make(appearance=("(a, b:0.9)",))
     o = Overrides.from_args(extra="c, d", remove="(a, b:0.5)")
     p = build_prompt(style, template, character, overrides=o)

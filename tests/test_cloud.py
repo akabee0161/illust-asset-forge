@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from artgen import cloud
+from artgen.config import ConfigError
 from artgen.local import local_dirs
 from artgen.rounds import new_round
 from cloud_helpers import make_candidates, make_forge, paint_left_half_red
@@ -164,16 +165,16 @@ def test_generate_refuses_root_other_than_the_folder_sent_to_modal(cli_env, monk
 
 
 def test_install_does_not_bring_back_a_fullbody_installed_before(cli_env):
-    # Modal で全身 A を取り込み、その後 Colab の道で source の全身を B にした。顔だけ選び直しても B のまま
+    # Modal で全身 A を取り込み、その後 手で source の全身を B にした。顔だけ選び直しても B のまま
     forge_ = make_forge(cli_env)
     forge_.selected.adopt(forge_.generate("c1", "face", seeds=[5])[0])
     forge_.selected.adopt(forge_.generate("c1", "fullbody", seeds=[10])[0])
     assert cloud.main(["install", "c1"]) == 0
-    colab_fullbody = _write_source_fullbody(cli_env)
-    b = colab_fullbody.read_bytes()
+    hand_fullbody = _write_source_fullbody(cli_env)
+    b = hand_fullbody.read_bytes()
     forge_.selected.adopt(forge_.generate("c1", "face", seeds=[6])[0])
     assert cloud.main(["install", "c1"]) == 0
-    assert colab_fullbody.read_bytes() == b
+    assert hand_fullbody.read_bytes() == b
 
 
 def test_install_fullbody_only_keeps_the_existing_face(cli_env, capsys):
@@ -522,3 +523,17 @@ def test_generate_explains_retry_even_for_non_runtime_modal_errors(cli_env, monk
     assert cloud.main(["generate", "--jobs", str(jobs)]) == 1
     out = capsys.readouterr().out
     assert "回りの記録" in out and "page" in out and "接続が切れた" in out
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_adopt_takes_only_expressions_in_current_config(forge, tmp_path, removed):
+    # 設定から表情を消したあとに、残った古い候補を採用しても、後の取り込みで拒否される絵を作らない
+    forge.selected.adopt(forge.generate("c1", "face", seeds=[2])[0])
+    candidate = forge.inpaint("c1", "hurt", seeds=[3])[0]
+    if removed:
+        config = forge.root / "characters" / "c1" / "character.yaml"
+        config.write_text(config.read_text(encoding="utf-8").replace(", hurt: [pain]", ""), encoding="utf-8")
+        with pytest.raises(ConfigError, match="hurt"):
+            cloud._check_expression_is_configured(forge.root, candidate)
+    else:
+        cloud._check_expression_is_configured(forge.root, candidate)

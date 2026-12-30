@@ -1,11 +1,10 @@
 import json
-import zipfile
 
 import pytest
 from PIL import Image
 
 from artgen.config import ConfigError
-from artgen.intake import extract_pack, install_selection, main
+from artgen.intake import install_selection
 from artgen.pnginfo import MissingParamsError, save_png
 
 
@@ -66,15 +65,6 @@ def selected_plain_png(tmp_path):
     return d
 
 
-@pytest.fixture
-def pack_zip(tmp_path, selected):
-    z = tmp_path / "pack.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        for p in sorted(selected.glob("c1/*")):
-            f.write(p, f"c1/{p.name}")
-    return z
-
-
 def test_install_replaces_source_and_reports(repo, selected):
     write_png(repo / "characters/c1/source/fullbody.png", template="fullbody")  # 古いもの
     [r] = install_selection(repo, selected)
@@ -115,38 +105,6 @@ def test_install_rejects_png_of_other_character(repo, selected_with_c2_png_in_c1
 def test_install_rejects_png_without_params(repo, selected_plain_png):
     with pytest.raises(MissingParamsError):
         install_selection(repo, selected_plain_png)
-
-
-@pytest.mark.parametrize("name", ["../evil.png", "/abs/face.png", "c1/sub/face.png", "nope/face.png", "c1/face_x.png"])
-def test_extract_rejects_unsafe_or_unknown_entries(repo, tmp_path, name):
-    z = tmp_path / "p.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr(name, b"x")
-    before = sorted((repo / "characters/c1/source").iterdir())
-    assert main([str(z), "--root", str(repo)]) == 1
-    assert sorted((repo / "characters/c1/source").iterdir()) == before
-    assert not (tmp_path / "evil.png").exists()
-
-
-def test_extract_writes_nothing_when_any_entry_is_bad(repo, tmp_path, pack_zip):
-    with zipfile.ZipFile(pack_zip, "a") as f:
-        f.writestr("../evil.png", b"x")
-    dest = tmp_path / "out"
-    with pytest.raises(ConfigError):
-        extract_pack(pack_zip, dest, root=repo)
-    assert not dest.exists() or not any(dest.rglob("*"))
-
-
-def test_main_rejects_bad_zip(repo, tmp_path):
-    z = tmp_path / "bad.zip"
-    z.write_bytes(b"not a zip")
-    assert main([str(z), "--root", str(repo)]) == 1
-
-
-def test_main_end_to_end(repo, pack_zip, capsys):
-    assert main([str(pack_zip), "--root", str(repo)]) == 0
-    out = capsys.readouterr().out
-    assert "c1" in out and "書き戻す" in out
 
 
 def _fail_staging_rename(monkeypatch, char_id):
@@ -219,71 +177,6 @@ def test_install_rejects_odd_selection_json(repo, selected, content):
         install_selection(repo, selected)
 
 
-def test_main_reports_odd_selection_json(repo, tmp_path, selected, capsys):
-    (selected / "c1/selection.json").write_bytes(b"\xff\xfe\x00bad")
-    z = tmp_path / "p.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        for p in sorted(selected.glob("c1/*")):
-            f.write(p, f"c1/{p.name}")
-    assert main([str(z), "--root", str(repo)]) == 1
-    assert "取り込めない" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("name", ["c1\\face.png", "C:face.png", "C:/c1/face.png", "c1/..\\face.png"])
-def test_extract_rejects_backslash_and_drive_prefix(repo, tmp_path, name):
-    z = tmp_path / "p.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr(name, b"x")
-    with pytest.raises(ConfigError, match="絶対パス・不正な区切り"):
-        extract_pack(z, tmp_path / "out", root=repo)
-
-
-def test_extract_rejects_duplicate_entries(repo, tmp_path):
-    z = tmp_path / "p.zip"
-    with pytest.warns(UserWarning):
-        with zipfile.ZipFile(z, "w") as f:
-            f.writestr("c1/face.png", b"a")
-            f.writestr("c1/face.png", b"b")
-    with pytest.raises(ConfigError, match="同じ名前"):
-        extract_pack(z, tmp_path / "out", root=repo)
-    assert not (tmp_path / "out").exists()
-
-
-def test_extract_rejects_too_many_entries(repo, tmp_path, monkeypatch):
-    monkeypatch.setattr("artgen.intake.MAX_ENTRIES", 1)
-    z = tmp_path / "p.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr("c1/face.png", b"a")
-        f.writestr("c1/face_hurt.png", b"b")
-    with pytest.raises(ConfigError, match="エントリが多すぎる"):
-        extract_pack(z, tmp_path / "out", root=repo)
-
-
-def test_extract_rejects_too_large_total(repo, tmp_path, monkeypatch):
-    monkeypatch.setattr("artgen.intake.MAX_TOTAL_BYTES", 10)
-    z = tmp_path / "p.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr("c1/face.png", b"x" * 11)
-    with pytest.raises(ConfigError, match="大きすぎる"):
-        extract_pack(z, tmp_path / "out", root=repo)
-    assert not (tmp_path / "out").exists()
-
-
-def test_main_exits_1_for_encrypted_zip(repo, tmp_path, capsys, monkeypatch):
-    z = tmp_path / "enc.zip"
-    with zipfile.ZipFile(z, "w") as f:
-        f.writestr("c1/face.png", b"x")
-    real_open = zipfile.ZipFile.open
-
-    def fake_open(self, *a, **k):
-        raise RuntimeError("File 'c1/face.png' is encrypted, password required for extraction")
-
-    monkeypatch.setattr(zipfile.ZipFile, "open", fake_open)
-    assert main([str(z), "--root", str(repo)]) == 1
-    assert "取り込めない" in capsys.readouterr().out
-    monkeypatch.setattr(zipfile.ZipFile, "open", real_open)
-
-
 def _expression_with_hash(path, face):
     from artgen.selection import file_sha256
 
@@ -342,12 +235,6 @@ def test_write_back_omits_used_box_equal_to_yaml(repo, selected):
     _expr_with_box(selected / "c1/face_hurt.png", [1, 2, 30, 40])
     [r] = install_selection(repo, selected)
     assert not [w for w in r.write_back if w.startswith("inpaint_box")]
-
-
-def test_main_reports_decompression_bomb(repo, pack_zip, capsys, monkeypatch):
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 10)
-    assert main([str(pack_zip), "--root", str(repo)]) == 1
-    assert "取り込めない" in capsys.readouterr().out
 
 
 def _face_adopted_from(selected, flip):

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "artgen"
 version = "0.1.0"
-description = "Colab の GPU でキャラクターのイラストを生成し、受け渡しの形に書き出す"
+description = "Modal の GPU でキャラクターのイラストを生成し、受け渡しの形に書き出す"
 requires-python = ">=3.12"
 dependencies = ["PyYAML", "Pillow"]
 

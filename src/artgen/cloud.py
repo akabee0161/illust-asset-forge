@@ -31,7 +31,9 @@ from artgen.matte import MODEL_SHA256, ensure_candidate_mattes, save_mattes
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.review_page import build_page
 from artgen.rounds import new_round, read_round, unused_run_id
-from artgen.selection import SelectionStore, _check_name_part, file_sha256
+from artgen.selection import (
+    SelectionStore, _check_char_id, _check_name_part, file_sha256, selected_name,
+)
 
 _STOPS = (ConfigError, ExportError, MissingParamsError, OSError, RuntimeError)
 
@@ -140,6 +142,23 @@ def cmd_matte(args: argparse.Namespace) -> None:
         print(f"マスクを作った: {char}（{len(mine)} 枚）")
 
 
+def _check_expression_is_configured(root: Path, path: Path) -> None:
+    """表情の候補は、今の設定に載っている表情だけ採用できる。載っていない絵を採用すると、あとの取り込みで拒否される。"""
+    try:
+        params = read_params(path)
+    except (MissingParamsError, OSError):
+        return  # 条件が読めない候補は、採用の側（SelectionStore.adopt）が理由を言って止める
+    name = selected_name(params)
+    if name in ("face.png", "fullbody.png"):
+        return
+    char_id = _check_char_id(params.get("character"), path.name)
+    if name not in _accepted_names(list(load_character(root, char_id).expressions)):
+        raise ConfigError(
+            f"{path.name}: 表情 {params.get('expression')!r} は今の設定"
+            f"（characters/{char_id}/character.yaml の expressions）に無い。設定に足してから採用する"
+        )
+
+
 def cmd_adopt(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     dirs = local_dirs(root)
@@ -149,7 +168,8 @@ def cmd_adopt(args: argparse.Namespace) -> None:
         numbers = [c.number for c in round_.candidates]
         raise ConfigError(f"番号 {args.number} の候補が無い（{min(numbers)}〜{max(numbers)}）")
     candidate = found[0]
-    dest = SelectionStore(dirs.selected, dirs.packs).adopt(candidate.path, flip=args.flip)
+    _check_expression_is_configured(root, candidate.path)
+    dest = SelectionStore(dirs.selected).adopt(candidate.path, flip=args.flip)
     print(f"採用した: {dest}")
 
 
@@ -183,7 +203,7 @@ def cmd_install(args: argparse.Namespace) -> None:
                 raise ConfigError(f"{char}: 採用した絵が無い（{src}）")
             previous = _read_installed(_installed_record(dirs, char))
             # 退避したフォルダ（replaced/）や一時ファイルは持ち込まない。前回の取り込みの後に採用し直した絵だけを入れる
-            # （前回入れたままの絵を入れると、その後に Colab の道などで直した source/ を古い採用に戻してしまう）
+            # （前回入れたままの絵を入れると、その後に手で直した source/ を古い採用に戻してしまう）
             # 先に写しを取り、写しの SHA-256 で判定・記録する（写す前後に別の adopt が置き換えても、記録と取り込んだ絵が食い違わない）
             (staged / char).mkdir(parents=True)
             fresh: dict[str, str] = {}

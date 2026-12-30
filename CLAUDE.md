@@ -27,7 +27,7 @@
 ## 守ること
 
 - リポジトリにゲーム側の事情（ファイル名・画面の大きさの定数・JSON の形）や、ゲームのリポジトリの名前を書かない。キャラクターの ID はただの名前
-- modal は `modal_app.py` の中でだけ import する（`cloud.py` は使う関数の中で `modal_app` を import する）。diffusers・torch は `forge.load_pipeline()`・`forge.attach()` の中でだけ import する。`ipywidgets`・`IPython` も関数の中でだけ import する。ほかのモジュールとテストはそれらが無くても動くままにする
+- modal は `modal_app.py` の中でだけ import する（`cloud.py` は使う関数の中で `modal_app` を import する）。diffusers・torch は `forge.load_pipeline()`・`forge.attach()` の中でだけ import する。ほかのモジュールとテストはそれらが無くても動くままにする
 - 設定の誤りは `ConfigError` で、`<相対パス>: <キーの位置>: <何がおかしいか>` の形で止める
 - コミットは Conventional Commits + 日本語の要約
 

@@ -11,7 +11,6 @@ def test_local_dirs(tmp_path):
     d = local_dirs(tmp_path)
     assert d.runs == tmp_path / "local" / "runs"
     assert d.selected == tmp_path / "local" / "selected"
-    assert d.packs == tmp_path / "local" / "packs"
     assert d.rounds == tmp_path / "local" / "rounds"
     assert not (tmp_path / "local").exists()  # 作るのは書く側
 
