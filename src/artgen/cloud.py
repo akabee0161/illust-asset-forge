@@ -26,7 +26,7 @@ from artgen.config import ConfigError, load_character
 from artgen.export import ExportError, _accepted_names
 from artgen.intake import install_selection, print_reports
 from artgen.jobs import collect_faces, load_jobs
-from artgen.local import local_commit, local_dirs, read_installed, save_outputs
+from artgen.local import check_face_installed, local_commit, local_dirs, read_installed, save_outputs
 from artgen.matte import MODEL_SHA256, ensure_candidate_mattes, save_mattes
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.review_page import build_page
@@ -142,21 +142,23 @@ def cmd_matte(args: argparse.Namespace) -> None:
         print(f"マスクを作った: {char}（{len(mine)} 枚）")
 
 
-def _check_expression_is_configured(root: Path, path: Path) -> None:
-    """表情の候補は、今の設定に載っている表情だけ採用できる。載っていない絵を採用すると、あとの取り込みで拒否される。"""
+def _check_expression_is_configured(root: Path, path: Path) -> str | None:
+    """表情の候補は、今の設定に載っている表情だけ採用できる（載っていない絵は、あとの取り込みで拒否される）。
+    表情の候補ならキャラクターの ID を返す。"""
     try:
         params = read_params(path)
     except (MissingParamsError, OSError):
-        return  # 条件が読めない候補は、採用の側（SelectionStore.adopt）が理由を言って止める
+        return None  # 条件が読めない候補は、採用の側（SelectionStore.adopt）が理由を言って止める
     name = selected_name(params)
     if name in ("face.png", "fullbody.png"):
-        return
+        return None
     char_id = _check_char_id(params.get("character"), path.name)
     if name not in _accepted_names(list(load_character(root, char_id).expressions)):
         raise ConfigError(
             f"{path.name}: 表情 {params.get('expression')!r} は今の設定"
             f"（characters/{char_id}/character.yaml の expressions）に無い。設定に足してから採用する"
         )
+    return char_id
 
 
 def cmd_adopt(args: argparse.Namespace) -> None:
@@ -168,8 +170,9 @@ def cmd_adopt(args: argparse.Namespace) -> None:
         numbers = [c.number for c in round_.candidates]
         raise ConfigError(f"番号 {args.number} の候補が無い（{min(numbers)}〜{max(numbers)}）")
     candidate = found[0]
-    _check_expression_is_configured(root, candidate.path)
-    dest = SelectionStore(dirs.selected).adopt(candidate.path, flip=args.flip)
+    char = _check_expression_is_configured(root, candidate.path)
+    face = check_face_installed(root, dirs, char) if char else None
+    dest = SelectionStore(dirs.selected).adopt(candidate.path, flip=args.flip, face=face)
     print(f"採用した: {dest}")
 
 

@@ -114,6 +114,7 @@ class SelectionStore:
         candidate: Path,
         flip: bool = False,
         *,
+        face: Path | None = None,
         now: Callable[[], datetime] = datetime.now,
     ) -> Path:
         candidate = Path(candidate)
@@ -127,7 +128,7 @@ class SelectionStore:
         if flip and name != FACE_NAME:
             raise ConfigError(f"{candidate.name}: 左右反転は顔（{FACE_NAME}）だけに使える")
         if name not in (FACE_NAME, "fullbody.png"):
-            check_expression_source(params, self.face_path(char_id), candidate.name)
+            check_expression_source(params, face or self.face_path(char_id), candidate.name)
         with Image.open(candidate) as im:
             image = im.copy()
         if flip:

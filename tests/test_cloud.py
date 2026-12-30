@@ -554,3 +554,46 @@ def test_generate_expression_without_face_stops_before_modal(cli_env, monkeypatc
     assert cloud.main(["generate", "--jobs", str(jobs)]) == 1
     assert "source/face.png" in capsys.readouterr().out
     assert calls == []
+
+
+# --- 表情の候補の採用 -------------------------------------------------
+
+
+@pytest.fixture
+def expression_round(cli_env):
+    """取り込み済みの顔だけがあり、local/selected が無い状態で作った表情の回り。"""
+    forge_ = make_forge(cli_env)
+    face = forge_.generate("c1", "face", seeds=[1])[0]
+    source = cli_env / "characters/c1/source/face.png"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(face.read_bytes())
+    made = forge_.inpaint("c1", "hurt", source=source, seeds=[5])
+    return new_round(cli_env / "local" / "rounds", "20261230_120000", made)
+
+
+def test_adopt_expression_then_install_and_export(cli_env, expression_round):
+    from artgen import export
+
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 0
+    assert cloud.main(["install", "c1"]) == 0
+    names = sorted(p.name for p in (cli_env / "characters/c1/source").iterdir())
+    assert names == ["face.png", "face_hurt.png"]
+    assert export.main(["c1", "--root", str(cli_env)]) == 0
+    assert (cli_env / "characters/c1/face_hurt.png").is_file()
+
+
+def test_adopt_expression_stops_when_source_face_was_replaced(cli_env, expression_round, capsys):
+    other = make_forge(cli_env).generate("c1", "face", seeds=[2])[0]
+    (cli_env / "characters/c1/source/face.png").write_bytes(other.read_bytes())
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 1
+    assert "今の顔から作っていない" in capsys.readouterr().out
+    assert not (cli_env / "local/selected/c1/face_hurt.png").exists()
+
+
+def test_adopt_expression_stops_when_new_face_is_not_installed(cli_env, expression_round, capsys):
+    forge_ = make_forge(cli_env)
+    forge_.selected.selected_dir = local_dirs(cli_env).selected
+    forge_.selected.adopt(forge_.generate("c1", "face", seeds=[2])[0])
+    assert cloud.main(["adopt", str(expression_round), "1"]) == 1
+    assert "cloud install c1" in capsys.readouterr().out
+    assert not (cli_env / "local/selected/c1/face_hurt.png").exists()
