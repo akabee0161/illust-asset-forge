@@ -14,7 +14,7 @@ import modal
 
 from artgen.jobs import GenerateJob
 
-# コピーして使うときは、この 2 つを作品ごとの名前に書き換える（README 8）
+# コピーして使うときは、この 2 つを作品ごとの名前に書き換える（docs/guide.md 7）
 APP_NAME = "illust-asset-forge"
 VOLUME_NAME = "illust-asset-forge-models"  # Hugging Face のキャッシュ（モデル約 7GB）
 GPU = "T4"
