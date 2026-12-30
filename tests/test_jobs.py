@@ -236,3 +236,37 @@ def test_collect_faces_stops_on_wrong_size_face(repo):
     source_face(repo, size=(512, 512))
     with pytest.raises(ConfigError, match=r"characters/c1/source/face\.png.*大きさ"):
         collect_faces(repo, local_dirs(repo), [HURT])
+
+
+def put_face_with(repo, **params):
+    path = repo / "characters/c1/source/face.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    base = {"seed": 1, "template": "face", "character": "c1", "overrides": {}}
+    save_png(Image.new("RGB", (1024, 1024)), path, {**base, **params})
+    return path
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"style": "gone"}, {"style": "gone", "overrides": {"style_definition": {"prompt": []}}},
+])
+def test_collect_faces_stops_on_unusable_face_style(repo, params):
+    put_face_with(repo, **params)
+    with pytest.raises(ConfigError, match=r"characters/c1/source/face\.png.*画風"):
+        collect_faces(repo, local_dirs(repo), [HURT])
+
+
+def test_collect_faces_accepts_inline_style_definition(repo):
+    face = put_face_with(repo, style="gone", overrides={"style_definition": {"prompt": ["a"], "negative": []}})
+    assert collect_faces(repo, local_dirs(repo), [HURT]) == {"c1": face.read_bytes()}
+
+
+def test_collect_faces_does_not_lend_source_face_to_other_jobs(repo):
+    source_face(repo)  # local/selected が無い。同じ回の全身が、表情の顔の画風に変わらないように止める
+    with pytest.raises(ConfigError, match="分けて"):
+        collect_faces(repo, local_dirs(repo), [HURT, GenerateJob("c1", "fullbody", n=1)])
+
+
+def test_load_jobs_rejects_strength_that_leaves_no_step(repo, tmp_path):
+    entry = {"char": "c1", "template": "face", "expression": "hurt", "strength": 0.01, "n": 1}
+    with pytest.raises(ConfigError, match=r"\[0\]\.strength"):
+        load_jobs(write_jobs(tmp_path, [entry]), repo)

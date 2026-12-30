@@ -82,7 +82,7 @@ def _check_char_id(value: object, where: str) -> str:
 class SelectionStore:
     def __init__(self, selected_dir: Path):
         self.selected_dir = Path(selected_dir)
-        # 直近の adopt で replaced/ へ移したファイル名と、移した先のフォルダ名（画面に出す用）
+        # 直近の adopt で replaced/ へ移したファイル名と、移した先のフォルダ名
         self.last_moved: list[str] = []
         self.last_replaced: str | None = None
         # 直近の adopt が採用はできたが、後片付けで失敗したこと（採用の失敗ではない）
@@ -162,9 +162,9 @@ class SelectionStore:
                 backup = attempt_backup
             os.replace(tmp, dest)
         except BaseException as e:
-            # 途中で失敗したら、前の絵・表情・範囲の組み合わせに戻す。
+            # 途中で失敗したら、前の絵・表情の組み合わせに戻す。
             # 戻す側の失敗で元の例外を隠さない（残った .old は手で戻せる）
-            # 絵の巻き戻しと退避物（表情・範囲）の復元は、片方が失敗してももう片方を続ける
+            # 絵の巻き戻しと退避物（表情）の復元は、片方が失敗してももう片方を続ける
             try:
                 if backup is not None and backup.exists():
                     if dest.is_file() and file_sha256(dest) == file_sha256(backup):
@@ -178,7 +178,7 @@ class SelectionStore:
             try:
                 self._restore_aside()
             except Exception as restore_error:
-                e.add_note(f"前の採用へ戻せなかった: 退避した表情・範囲: {restore_error}")
+                e.add_note(f"前の採用へ戻せなかった: 退避した表情: {restore_error}")
             raise
         finally:
             tmp.unlink(missing_ok=True)

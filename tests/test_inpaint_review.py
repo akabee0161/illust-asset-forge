@@ -50,6 +50,30 @@ def test_review_stops_without_box_or_face(repo, tmp_path, capsys, bad, message):
 
 
 def test_review_stops_on_box_outside_face(repo, tmp_path, capsys):
-    put_face(repo, "c1", size=(200, 200))
+    put_face(repo, "c1")
+    config = repo / "characters/c1/character.yaml"
+    config.write_text(config.read_text(encoding="utf-8").replace("400, 300]", "2000, 300]"), encoding="utf-8")
     assert inpaint_review.main(["c1", "--root", str(repo), "--out", str(tmp_path / "p.html")]) == 1
     assert "characters/c1/character.yaml" in capsys.readouterr().out
+
+
+def test_review_removes_old_page_when_it_cannot_rebuild(repo, tmp_path):
+    out = tmp_path / "p.html"
+    out.write_text("old", encoding="utf-8")
+    assert inpaint_review.main(["c1", "--root", str(repo), "--out", str(out)]) == 1  # 顔が無い
+    assert not out.exists()
+
+
+def test_review_stops_on_face_of_wrong_size(repo, tmp_path, capsys):
+    put_face(repo, "c1", size=(800, 800))
+    assert inpaint_review.main(["c1", "--root", str(repo), "--out", str(tmp_path / "p.html")]) == 1
+    assert "大きさ" in capsys.readouterr().out
+
+
+def test_review_stops_when_new_face_is_not_installed(repo, tmp_path, capsys):
+    put_face(repo, "c1")
+    selected = repo / "local/selected/c1/face.png"
+    selected.parent.mkdir(parents=True)
+    Image.new("RGB", (1024, 1024), (0, 0, 0)).save(selected)
+    assert inpaint_review.main(["c1", "--root", str(repo), "--out", str(tmp_path / "p.html")]) == 1
+    assert "cloud install c1" in capsys.readouterr().out

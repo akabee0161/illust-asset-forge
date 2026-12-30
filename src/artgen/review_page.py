@@ -156,23 +156,27 @@ def build_page(round_: Round, out_path: Path, root: Path | None = None) -> Path:
     preview_bg = _preview_background(root)
     groups: dict[str, list[str]] = {}  # 最初に出た順で、キャラクターごとにまとめる
     base_shas: dict[str, set[str]] = {}
+    can_flip = False  # 表情の候補は左右反転できない
     for c in sorted(round_.candidates, key=lambda c: c.number):
         fig, char, base_sha = _figure(c, preview_bg)
         groups.setdefault(char, []).append(fig)
         if base_sha:
             base_shas.setdefault(char, set()).add(base_sha)
+        else:
+            can_flip = True
     chars = [c for c in groups if c]
     sections = "".join(
         f'<h2>{_heading(char, root)}</h2><div class="grid">'
         f'{_base_figure(char, root, base_shas.get(char, set()))}{"".join(figs)}</div>' for char, figs in groups.items()
     )
+    how = "（「採用」か「左右反転して採用」）" if can_flip else ""
     title = f"候補 {'・'.join(chars) or '不明'} {round_.run_id}"
     page = (
         '<!doctype html><html lang="ja"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body><main>"
         f"<h1>{html.escape(title)}</h1>"
-        '<p class="lead">採用する候補を、番号で教えてください（「採用」か「左右反転して採用」）。'
+        f'<p class="lead">採用する候補を、番号で教えてください{how}。'
         "2 枚並んでいるときは、右が背景を消した絵です。</p>"
         f"{sections}</main></body></html>"
     )

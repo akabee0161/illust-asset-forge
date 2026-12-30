@@ -134,3 +134,10 @@ def test_page_omits_base_face_that_does_not_match(repo, tmp_path):
     (repo / "characters/c1/source/face.png").write_bytes(other.read_bytes())
     html = build_page(round_, tmp_path / "p.html", root=repo).read_text(encoding="utf-8")
     assert "元の顔" not in html and "表情 hurt" in html
+
+
+def test_page_offers_flip_only_when_there_is_a_face_to_flip(repo, tmp_path):
+    only = build_page(make_expression_round(repo), tmp_path / "e.html", root=repo).read_text(encoding="utf-8")
+    assert "左右反転" not in only and "番号で教えてください" in only
+    faces = build_page(make_round(repo), tmp_path / "f.html", root=repo).read_text(encoding="utf-8")
+    assert "左右反転して採用" in faces

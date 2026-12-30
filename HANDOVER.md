@@ -6,11 +6,13 @@
 1. Colab 専用のコードの削除（完了）
 2. 設計（docs/superpowers/specs/2026-12-30-modal-expression-design.md）（完了）
 3. 実装計画（docs/superpowers/plans/2026-12-30-modal-expression.md）（完了）
-4. 実装と、一時フォルダでの本物の Modal での確かめ ← 今ここ
-5. ankardo の new-game の手順の直し
-段階: 実装（7 タスク中 5）
+4. 実装と、一時フォルダでの本物の Modal での確かめ（完了）
+5. ankardo の new-game の手順の直し（完了）
+6. 表情の出方の調整と、PR ← 今ここ
+段階: 実装（7 タスク中 7）
 次にやること:
-- 本物の Modal の結果を確かめ、ankardo の手順を直す
+- strength 0.6 では口が開きにくい（騎士の shout 4 枚とも閉じたまま）。強さを上げて試すか決める
+- push と PR（依頼者に確かめてから）
 
 以後このリポジトリは、各作品のリポジトリへ丸ごとコピーして使う（作品ごとの作り込みはコピーの側で行う。`docs/guide.md` 7）。
 

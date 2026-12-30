@@ -298,7 +298,7 @@ class Forge:
             source = self.selected.face_path(char_id)
             if not source.is_file():
                 raise ConfigError(
-                    f"source: {char_id} の顔を採用していない。顔のセルで採用するか、source= にパスを渡す"
+                    f"source: {char_id} の顔を採用していない。顔を採用してから作るか、source= にパスを渡す"
                 )
         source = Path(source)
         if not source.is_file():

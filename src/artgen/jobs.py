@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from artgen.config import ConfigError, load_character, load_template
+from artgen.config import ConfigError, inline_style, load_character, load_style, load_template
 from artgen.forge import Forge
 from artgen.local import LocalDirs, check_face_installed
 from artgen.mask import check_box, check_feather
@@ -110,6 +110,12 @@ def load_jobs(path: Path, root: Path) -> list[GenerateJob]:
             why = _expression_error(expression, character, template)
             if why:
                 raise fail("expression", why)
+            strength = entry.get("strength", template.inpaint_strength)
+            if strength is None:
+                strength = template.inpaint_strength
+            steps = entry.get("steps") or template.steps
+            if int(steps * strength) < 1:  # 描き直しが 1 段も動かず、Modal の上で止まる
+                raise fail("strength", f"steps {steps} では小さすぎる: {strength}")
         jobs.append(GenerateJob(**entry))
     return jobs
 
@@ -136,14 +142,31 @@ def _expression_error(expression, character, template) -> str | None:
     return None
 
 
+def _check_face_style(root: Path, where: str, params: dict) -> None:
+    """表情は元の顔の画風で描く（`Forge.resolve_style`）。Modal の上で止まると、同じ回の絵が全部失われる。"""
+    name = params.get("style")
+    if not isinstance(name, str) or not name:
+        raise ConfigError(f"{where}: 条件に画風（style）が無い")
+    overrides = params.get("overrides")
+    definition = overrides.get("style_definition") if isinstance(overrides, dict) else None
+    try:
+        if definition is None:
+            load_style(root, name)
+        else:
+            inline_style({"name": name, **definition})
+    except (ConfigError, TypeError) as e:
+        raise ConfigError(f"{where}: 顔の画風 {name!r} が使えない: {e}") from e
+
+
 def _expression_base(root: Path, dirs: LocalDirs, char: str) -> bytes:
     """表情の元にする顔を確かめて返す。"""
     face = check_face_installed(root, dirs, char)
     where = f"characters/{char}/source/face.png"
     try:
-        read_params(face)  # 画風を合わせるのに要る
+        params = read_params(face)
     except (MissingParamsError, OSError) as e:
         raise ConfigError(f"{where}: 生成の条件が読めない（画風を合わせられない）: {e}") from e
+    _check_face_style(root, where, params)
     tpl = load_template(root, "face")
     with Image.open(face) as im:
         size = im.size
@@ -169,15 +192,15 @@ def collect_faces(root: Path, dirs: LocalDirs, jobs: list[GenerateJob]) -> dict[
         if job.expression is not None or job.template == "face":
             continue
         face = dirs.selected / job.char / "face.png"
-        if not face.is_file():
-            continue
-        data = face.read_bytes()
+        data = face.read_bytes() if face.is_file() else None
+        # 採用中の顔が無いのに表情の顔を置くと、このジョブの画風が表情のジョブの有無で変わる
         if job.char in expression_chars and faces[job.char] != data:
             raise ConfigError(
                 f"{job.char}: 表情に使う顔（source/face.png）と、ほかのジョブに使う採用中の顔"
-                "（local/selected）が違う。表情のジョブを分けて実行する"
+                "（local/selected）が違う（または無い）。表情のジョブを分けて実行する"
             )
-        faces[job.char] = data
+        if data is not None:
+            faces[job.char] = data
     return faces
 
 

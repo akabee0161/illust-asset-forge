@@ -33,7 +33,7 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
 | `characters/<id>/source/` | 採用した元の画像（受け取ったもの） |
 | `characters/<id>/face.png` など・`params.json` | 書き出した受け渡しの形 |
 | `characters/<id>/matte/` | 背景のマスク（`cloud matte` が Modal で作る）と、その記録 `matte.json`。リポジトリに入れる（書き出しを Modal 無しで再現するため） |
-| `src/artgen/` | `config`（読み込み）・`prompt`（組み立て）・`pnginfo`（条件の読み書き）・`mask`（描き直す範囲）・`selection`（採用した絵の置き場・run の候補探し）・`intake`（採用した絵の取り込み）・`export`（書き出し）・`forge`（生成。Modal の上で動く）・`jobs`（Modal のジョブ）・`local`（`local/` の置き場）・`rounds`（1 回りの候補の記録）・`review_page`（候補のページ）・`matte`（背景のマスクの置き場と読み込み・候補のマスクのキャッシュ）・`cutout`（範囲の切り抜きと背景を透明にする描画）・`cutout_review`（切り出しの承認用ページ）・`inpaint_review`（描き直す範囲の承認ページ）・`modal_app`（Modal の入口）・`cloud`（Modal の道の CLI） |
+| `src/artgen/` | `config`（読み込み）・`prompt`（組み立て）・`pnginfo`（条件の読み書き）・`mask`（描き直す範囲）・`selection`（採用した絵の置き場・run の置き場の名前）・`intake`（採用した絵の取り込み）・`export`（書き出し）・`forge`（生成。Modal の上で動く）・`jobs`（Modal のジョブ）・`local`（`local/` の置き場）・`rounds`（1 回りの候補の記録）・`review_page`（候補のページ）・`matte`（背景のマスクの置き場と読み込み・候補のマスクのキャッシュ）・`cutout`（範囲の切り抜きと背景を透明にする描画）・`cutout_review`（切り出しの承認用ページ）・`inpaint_review`（描き直す範囲の承認ページ）・`modal_app`（Modal の入口）・`cloud`（Modal の道の CLI） |
 
 ---
 
@@ -85,7 +85,7 @@ GPU を使う処理は、Claude が Modal で動かす（[2. Modal で作る](#2
 
 描き直す元は、取り込み済みの `characters/<id>/source/face.png`（clone し直しても表情を足せる）。顔を採用し直して `install` していないときは、`generate` も `adopt` も止まる。元の顔が生成の条件を持たない・大きさが型 face と違う・範囲が絵の外、などの誤りは、Modal を起動する前に止まる。画風は元の顔に合わせる。表情と全身を 1 回で頼み、使う顔が 2 通りになるときは止まるので、ジョブのファイルを分ける。
 
-顔を採用し直して `install` すると、前の顔から作った表情は持ち越さない。
+顔を採用し直して `install` すると、前の顔から作った表情は持ち越さない。顔が変わったら、`inpaint_box` も承認ページで確かめ直す。
 
 ### `local/` の中身（リポジトリに入れない）
 

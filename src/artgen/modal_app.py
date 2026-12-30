@@ -1,4 +1,4 @@
-"""Modal の入口。`cloud generate` が `run()` を呼ぶと、Modal の T4 で今の `Forge.generate` が動く。
+"""Modal の入口。`cloud generate` が `run()` を呼ぶと、Modal の T4 で今の `Forge.generate`・`Forge.inpaint` が動く。
 
 modal はこのモジュールの中でだけ import する。torch・diffusers は `generate_remote` の中（`forge` 経由）でだけ使う。
 GPU は T4 に固定する。別の GPU への切り替えは書かない（同じシードでも GPU が違うと絵が変わるため）。
