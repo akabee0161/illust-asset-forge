@@ -126,6 +126,8 @@ def _expression_error(expression, character, template) -> str | None:
         return f"template が face のジョブだけで使える: {template.name!r}"
     if not isinstance(expression, str) or expression not in character.expressions:
         return f"characters/{character.id}/character.yaml の expressions に無い: {expression!r}"
+    if not expression or "\0" in expression:
+        return f"expression: ファイル名に使えない値: {expression!r}"
     try:
         _check_name_part(expression, "expression")
         if character.inpaint_box is None:
@@ -170,6 +172,11 @@ def _expression_base(root: Path, dirs: LocalDirs, char: str) -> bytes:
     tpl = load_template(root, "face")
     with Image.open(face) as im:
         size = im.size
+        mode = im.mode
+        transparent = "transparency" in im.info
+    if mode != "RGB" or transparent:  # 描き直しは RGB にして行うので、範囲の外の透明度が失われる
+        kind = "透明色のある " + mode if transparent else mode
+        raise ConfigError(f"{where}: 透明度のない RGB の画像だけを描き直せる: {kind}")
     if size != (tpl.width, tpl.height):
         raise ConfigError(
             f"{where}: 画像の大きさが型 face と違う: {size[0]}x{size[1]}（必要: {tpl.width}x{tpl.height}）"

@@ -203,12 +203,12 @@ def test_review_stops_without_box_or_face(repo, tmp_path, capsys):
 - [ ] **Step 5:** 文書を直す。guide の節 2 にジョブの `expression`・`strength`、承認ページ、元の顔の決まりを書き、「まだ作れない」を消す。CLAUDE.md に「`inpaint_box` は Claude が書き、承認ページで依頼者の OK を受けるまで Modal で表情を作らない」を足す。HANDOVER の進捗を直す。README の「できること」に表情の差分を足す
 - [ ] **Step 6: Commit** `docs: Modal で表情の差分を作る手順を書く`
 
-### Task 7: ankardo の手順の直し
+### Task 7: ゲームのリポジトリの手順の直し
 
 **Files:**
-- Modify: ankardo の `.claude/skills/new-game/SKILL.md`（「イラストを使うなら」の節）
+- Modify: ゲームのリポジトリの `.claude/skills/new-game/SKILL.md`（「イラストを使うなら」の節）
 
-ankardo の作業フォルダには別の作業の未コミットの変更があるので、別の worktree でブランチを切る。
+ゲームのリポジトリの作業フォルダには別の作業の未コミットの変更があるので、別の worktree でブランチを切る。
 
 - [ ] **Step 1:** Colab の記述と「forge の README 10」2 か所を、`docs/guide.md` の節 2 の手順に直す。ノートブックの変数と `tests/test_notebook.py` の手順は消し、番号を詰める
 - [ ] **Step 2:** `git grep -niE 'colab|README 10|run\.ipynb|test_notebook' -- .claude` が空であることを確かめる

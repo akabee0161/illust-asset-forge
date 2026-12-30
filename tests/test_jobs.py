@@ -270,3 +270,22 @@ def test_load_jobs_rejects_strength_that_leaves_no_step(repo, tmp_path):
     entry = {"char": "c1", "template": "face", "expression": "hurt", "strength": 0.01, "n": 1}
     with pytest.raises(ConfigError, match=r"\[0\]\.strength"):
         load_jobs(write_jobs(tmp_path, [entry]), repo)
+
+
+@pytest.mark.parametrize("name", ["", "a\0b"])
+def test_load_jobs_rejects_expression_name_that_cannot_be_adopted(repo, tmp_path, name):
+    config = repo / "characters/c1/character.yaml"
+    text = config.read_text(encoding="utf-8")
+    assert "expressions: {" in text
+    config.write_text(text.replace("expressions: {", f"expressions: {{{json.dumps(name)}: [pain], "), encoding="utf-8")
+    entry = {"char": "c1", "template": "face", "expression": name, "n": 1}
+    with pytest.raises(ConfigError, match=r"\[0\]\.expression"):
+        load_jobs(write_jobs(tmp_path, [entry]), repo)
+
+
+def test_collect_faces_stops_on_face_with_transparency(repo):
+    face = source_face(repo)
+    params = read_params(face)
+    save_png(Image.new("RGBA", (1024, 1024), (200, 0, 0, 0)), face, params)
+    with pytest.raises(ConfigError, match=r"face\.png.*RGB.*RGBA"):
+        collect_faces(repo, local_dirs(repo), [HURT])

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import io
 from pathlib import Path
@@ -19,7 +20,6 @@ from artgen.config import ConfigError, load_character, load_preview_background
 from artgen.matte import candidate_matte_path, harden
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.rounds import Candidate, Round
-from artgen.selection import file_sha256
 
 THUMB = 320
 THUMB_PAIR = 240  # 背景を消した絵と 2 枚並べるときの長辺
@@ -77,8 +77,8 @@ def _cut_uri(path: Path, mask_path: Path, size: int, color: str | None) -> str:
     return _jpeg_uri(flat.convert("RGB"))
 
 
-def _thumb_uri(path: Path, size: int = THUMB) -> str:
-    with Image.open(path) as im:
+def _thumb_uri(source: Path | io.BytesIO, size: int = THUMB) -> str:
+    with Image.open(source) as im:
         im = im.convert("RGB")
         im.thumbnail((size, size), Image.Resampling.LANCZOS)
     return _jpeg_uri(im)
@@ -138,9 +138,12 @@ def _base_figure(char: str, root: Path | None, shas: set[str]) -> str:
     if root is None or not shas:
         return ""
     face = root / "characters" / char / "source" / "face.png"
-    if not face.is_file() or file_sha256(face) not in shas:
+    if not face.is_file():
         return ""
-    return f'<figure><img alt="元の顔" src="{_thumb_uri(face)}"><figcaption>元の顔</figcaption></figure>'
+    data = face.read_bytes()  # 照合した中身をそのまま出す（読み直すと、間に差し替わった絵が出る）
+    if hashlib.sha256(data).hexdigest() not in shas:
+        return ""
+    return f'<figure><img alt="元の顔" src="{_thumb_uri(io.BytesIO(data))}"><figcaption>元の顔</figcaption></figure>'
 
 
 def _preview_background(root: Path | None) -> str | None:

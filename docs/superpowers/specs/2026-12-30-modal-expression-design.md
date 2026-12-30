@@ -53,4 +53,4 @@ A は切り出しの範囲（`cutouts`）と同じ手順になる。依頼者が
 
 ## ドキュメント
 
-`README.md`・`README.en.md`・`docs/guide.md`・`CLAUDE.md`・`HANDOVER.md` を直す。ankardo の `new-game/SKILL.md` の Colab の記述は、`docs/guide.md` の節 2 を指すように直す。
+`README.md`・`README.en.md`・`docs/guide.md`・`CLAUDE.md`・`HANDOVER.md` を直す。ゲームのリポジトリの `new-game/SKILL.md` の Colab の記述は、`docs/guide.md` の節 2 を指すように直す。

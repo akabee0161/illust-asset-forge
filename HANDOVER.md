@@ -7,7 +7,7 @@
 2. 設計（docs/superpowers/specs/2026-12-30-modal-expression-design.md）（完了）
 3. 実装計画（docs/superpowers/plans/2026-12-30-modal-expression.md）（完了）
 4. 実装と、一時フォルダでの本物の Modal での確かめ（完了）
-5. ankardo の new-game の手順の直し（完了）
+5. このリポジトリを使う側の、ゲームを始める手順の直し（完了）
 6. 表情の強さの調整（完了）
 7. PR と main へのマージ ← 今ここ
 段階: 実装（7 タスク中 7）
