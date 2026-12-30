@@ -20,6 +20,7 @@ items: [large shield, holding shield]
 
 - **Generate:** combine the character file with a style and a composition, and make a batch of candidates on a cloud GPU
 - **Choose:** compare the candidates on one page and adopt one by number
+- **Add expressions:** redraw only the eyes-and-mouth area of the adopted face to get the same face with another expression
 - **Export:** remove the background and crop to the area and size the game needs
 
 ## Usage
