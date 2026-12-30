@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from artgen.config import ConfigError
+from artgen.selection import file_sha256
 
 LOCAL_DIR = "local"
 
@@ -29,6 +31,40 @@ def local_dirs(root: Path) -> LocalDirs:
         runs=base / "runs", selected=base / "selected", rounds=base / "rounds",
         installed=base / "installed",
     )
+
+
+def read_installed(path: Path) -> dict[str, str]:
+    """前回の取り込みで `local/selected/<id>/` から入れた絵の名前と SHA-256。無ければ空。"""
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ConfigError(f"{path.name}: 取り込みの記録として読めない: {e}") from e
+    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
+        raise ConfigError(f"{path.name}: 取り込みの記録として読めない（名前と SHA-256 の組でない）")
+    return data
+
+
+def check_face_installed(root: Path, dirs: LocalDirs, char: str) -> Path:
+    """表情の元にする顔（characters/<char>/source/face.png）を返す。
+
+    顔を採用し直してまだ取り込んでいないときは、古い顔から表情を作らないように止める。
+    取り込んだ後に source/ を手で直した顔は、そのまま使う。
+    """
+    face = Path(root) / "characters" / char / "source" / "face.png"
+    if not face.is_file():
+        raise ConfigError(
+            f"characters/{char}/source/face.png: 顔が無い。顔を採用して cloud install {char} してから表情を作る"
+        )
+    selected = dirs.selected / char / "face.png"
+    if selected.is_file():
+        sha = file_sha256(selected)
+        if sha != file_sha256(face) and read_installed(dirs.installed / f"{char}.json").get("face.png") != sha:
+            raise ConfigError(
+                f"{char}: 採用し直した顔をまだ取り込んでいない。python -m artgen.cloud install {char} を先に実行する"
+            )
+    return face
 
 
 def _git(root: Path, *args: str) -> str:

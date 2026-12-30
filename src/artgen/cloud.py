@@ -26,7 +26,7 @@ from artgen.config import ConfigError, load_character
 from artgen.export import ExportError, _accepted_names
 from artgen.intake import install_selection, print_reports
 from artgen.jobs import collect_faces, load_jobs
-from artgen.local import local_commit, local_dirs, save_outputs
+from artgen.local import local_commit, local_dirs, read_installed, save_outputs
 from artgen.matte import MODEL_SHA256, ensure_candidate_mattes, save_mattes
 from artgen.pnginfo import MissingParamsError, read_params
 from artgen.review_page import build_page
@@ -68,7 +68,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     dirs = local_dirs(root)
     jobs = load_jobs(args.jobs, root)  # Modal を起動する前に、ジョブの誤りを止める
-    faces = collect_faces(dirs.selected, jobs)
+    faces = collect_faces(root, dirs, jobs)
     from artgen import modal_app  # Modal はここでだけ import する
 
     if root != Path(modal_app.FORGE_DIR).resolve():
@@ -177,19 +177,6 @@ def _installed_record(dirs, char: str) -> Path:
     return dirs.installed / f"{char}.json"
 
 
-def _read_installed(path: Path) -> dict[str, str]:
-    """前回の取り込みで `local/selected/<id>/` から入れた絵の名前と SHA-256。無ければ空。"""
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        raise ConfigError(f"{path.name}: 取り込みの記録として読めない: {e}") from e
-    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
-        raise ConfigError(f"{path.name}: 取り込みの記録として読めない（名前と SHA-256 の組でない）")
-    return data
-
-
 def cmd_install(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     dirs = local_dirs(root)
@@ -201,7 +188,7 @@ def cmd_install(args: argparse.Namespace) -> None:
             src = dirs.selected / char
             if not src.is_dir():
                 raise ConfigError(f"{char}: 採用した絵が無い（{src}）")
-            previous = _read_installed(_installed_record(dirs, char))
+            previous = read_installed(_installed_record(dirs, char))
             # 退避したフォルダ（replaced/）や一時ファイルは持ち込まない。前回の取り込みの後に採用し直した絵だけを入れる
             # （前回入れたままの絵を入れると、その後に手で直した source/ を古い採用に戻してしまう）
             # 先に写しを取り、写しの SHA-256 で判定・記録する（写す前後に別の adopt が置き換えても、記録と取り込んだ絵が食い違わない）

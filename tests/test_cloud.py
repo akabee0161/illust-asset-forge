@@ -544,3 +544,13 @@ def test_install_ignores_leftover_selection_json(cli_env, round_json):
     (cli_env / "local/selected/c1/selection.json").write_text("{}", encoding="utf-8")
     assert cloud.main(["install", "c1"]) == 0
     assert not (cli_env / "characters/c1/source/selection.json").exists()
+
+
+
+def test_generate_expression_without_face_stops_before_modal(cli_env, monkeypatch, capsys):
+    calls = fake_modal(monkeypatch, [])
+    jobs = cli_env / "jobs.json"
+    jobs.write_text(json.dumps([{"char": "c1", "template": "face", "expression": "hurt", "n": 1}]), encoding="utf-8")
+    assert cloud.main(["generate", "--jobs", str(jobs)]) == 1
+    assert "source/face.png" in capsys.readouterr().out
+    assert calls == []
